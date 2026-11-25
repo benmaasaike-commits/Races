@@ -1,0 +1,1697 @@
+You are the lead game developer responsible for taking my current RACES project from its present prototype state to a **complete, playable, polished game**.
+
+I have provided the current project ZIP:
+
+`remix-desk-racer.zip`
+
+THIS UPLOADED ZIP IS THE CURRENT SOURCE OF TRUTH.
+
+Do not assume that features discussed previously are actually implemented. Inspect the uploaded project and determine what genuinely exists in the code.
+
+The objective is no longer "add a few features."
+
+The objective is:
+
+# FINISH THE GAME.
+
+Every planned level must exist.
+
+Every level must be playable.
+
+Every major gameplay system must work.
+
+Every level must have complete race logic.
+
+The game must have a complete beginning-to-end gameplay loop.
+
+Do not leave major systems as placeholders, mockups, visual-only demonstrations, or TODO comments.
+
+---
+
+# 1. FIRST: AUDIT THE ACTUAL BUILD
+
+Before making changes, inspect:
+
+- `package.json`
+- `index.html`
+- `src/main.js`
+- all files under `src/game`
+- all files under `src/physics`
+- all files under `src/scene`
+- all CSS
+- all JSON/data files
+- audio assets
+- Capacitor configuration
+- Vite configuration
+- GitHub workflow files
+
+Build an actual feature matrix.
+
+Create a private internal table like:
+
+| System | Exists | Partially Exists | Missing | Needs Fix |
+|---|---|---|---|---|
+| Desk Level | | | | |
+| Bedroom Level | | | | |
+| Living Room Level | | | | |
+| Kitchen Level | | | | |
+| Whole House Level | | | | |
+| Vehicle Selection | | | | |
+| AI Opponents | | | | |
+| Progression | | | | |
+| Stunts | | | | |
+| Checkpoints | | | | |
+| Collectibles | | | | |
+| Challenges | | | | |
+| Results | | | | |
+| Save System | | | | |
+| Mobile | | | | |
+| Android | | | | |
+
+Do not trust filenames.
+
+Do not trust comments claiming a feature exists.
+
+Verify the actual implementation.
+
+---
+
+# 2. CRITICAL RULE: FINISH WHAT EXISTS BEFORE ADDING RANDOM NEW SYSTEMS
+
+There are already partial systems in the project.
+
+Examples include:
+
+- world selection
+- Bedroom
+- Living Room
+- Kitchen
+- Whole House
+- indoor stunt tracks
+- Beach Buggy styling
+- jump logic
+- surface physics
+- ghost racing
+- achievements
+- autopilot
+- lap timing
+- mobile controls
+- Android support
+
+Do not throw these away.
+
+Instead:
+
+**connect them into a single finished game.**
+
+The biggest problem is not necessarily lack of code.
+
+The biggest problem is that many systems are not yet connected into a complete player experience.
+
+---
+
+# 3. GAME IDENTITY
+
+The final game is:
+
+# RACES
+
+Core fantasy:
+
+> You are driving a tiny beach buggy through a giant household.
+
+The house is the race track.
+
+The furniture is the scenery.
+
+The objects are the obstacles.
+
+The surfaces affect handling.
+
+Household objects become ramps, jumps and shortcuts.
+
+The game should feel like:
+
+- arcade racing
+- toy-scale racing
+- indoor stunt racing
+- chaotic household racing
+- fast
+- playful
+- physical
+- highly replayable
+
+Do not copy another game's branding, characters, tracks, logos, assets or proprietary design.
+
+Create an original identity.
+
+---
+
+# 4. FINAL GAME STRUCTURE
+
+The completed game should have this basic flow:
+
+```text
+BOOT
+ ↓
+TITLE / MAIN MENU
+ ↓
+PROFILE / SAVE DATA
+ ↓
+WORLD SELECT
+ ↓
+LEVEL SELECT
+ ↓
+VEHICLE SELECT
+ ↓
+RACE INTRO
+ ↓
+COUNTDOWN
+ ↓
+RACE
+ ↓
+LAPS
+ ↓
+CHECKPOINTS
+ ↓
+STUNTS
+ ↓
+BOOSTS
+ ↓
+SHORTCUTS
+ ↓
+FINISH
+ ↓
+RESULTS
+ ↓
+REWARDS
+ ↓
+UNLOCKS
+ ↓
+NEXT LEVEL
+```
+
+The player should never feel like they are inside a developer prototype.
+
+The entire game should have a coherent gameplay loop.
+
+---
+
+# 5. THE FIVE CORE LEVELS MUST ALL BE COMPLETE
+
+The current project already contains world definitions/builders for:
+
+1. Desk
+2. Bedroom
+3. Living Room
+4. Kitchen
+5. Whole House
+
+Do NOT merely make these selectable.
+
+Make every one a genuine completed race level.
+
+---
+
+# 6. LEVEL 1 — DESK CIRCUIT
+
+The Desk Circuit should become the introductory race.
+
+Purpose:
+
+- teach driving
+- teach steering
+- teach braking
+- introduce drifting
+- introduce boosts
+- introduce jumps
+- introduce track boundaries
+
+Include:
+
+- start grid
+- countdown
+- 3 laps
+- sectors
+- checkpoints
+- shortcuts
+- obstacles
+- boost pads
+- at least one stunt/jump
+- finish sequence
+- results
+
+Keep existing desk props and interactive desk objects.
+
+Make them meaningful gameplay objects.
+
+---
+
+# 7. LEVEL 2 — BEDROOM
+
+Make Bedroom a complete stunt-racing level.
+
+Use the existing bedroom system.
+
+Required features:
+
+- bed section
+- pillow section
+- carpet section
+- wood section
+- bedside area
+- toy clutter
+- bookshelf/toys
+- stunt ramp
+- jump section
+- shortcut
+- recovery route
+- boost section
+- checkpoints
+- 3 laps
+- finish
+- results
+
+The player should feel tiny compared to the bed and furniture.
+
+Use household objects as gameplay.
+
+Example route:
+
+```text
+Start
+→ Nightstand
+→ Bed Climb
+→ Pillow Jump
+→ Bed/Fabric Section
+→ Carpet Drift
+→ Toy Shelf Section
+→ Ramp
+→ Drop
+→ Start
+```
+
+---
+
+# 8. LEVEL 3 — LIVING ROOM
+
+Make Living Room substantially different from Bedroom.
+
+Required:
+
+- sofa
+- cushions
+- coffee table
+- carpet
+- TV/entertainment area
+- furniture
+- obstacles
+- jump
+- shortcut
+- high-speed section
+- drift section
+- checkpoints
+- boosts
+- 3 laps
+- complete results
+
+Possible route:
+
+```text
+Start
+→ Sofa Launch
+→ Coffee Table Jump
+→ Cushion Section
+→ Table Shortcut
+→ Carpet Drift
+→ TV Stand Sprint
+→ Boost Straight
+→ Finish
+```
+
+The environment should visibly communicate that the buggy is tiny.
+
+---
+
+# 9. LEVEL 4 — KITCHEN
+
+Kitchen should introduce harder surfaces and tighter driving.
+
+Required:
+
+- tile
+- countertop
+- island
+- table
+- chair obstacles
+- cabinets
+- household props
+- fast slippery sections
+- tight corners
+- jump/ramp
+- shortcut
+- checkpoints
+- boost
+- 3 laps
+
+Use tile physics meaningfully.
+
+The player should have to manage traction.
+
+Possible route:
+
+```text
+Start
+→ Tile Sprint
+→ Counter Climb
+→ Island Hairpin
+→ Table Jump
+→ Chair Slalom
+→ Kitchen Slide
+→ Boost Straight
+→ Finish
+```
+
+---
+
+# 10. LEVEL 5 — WHOLE HOUSE
+
+This is the game's flagship level.
+
+It should combine the game's best ideas.
+
+The player should travel through multiple household zones.
+
+Example:
+
+```text
+BEDROOM
+ ↓
+HALLWAY
+ ↓
+LIVING ROOM
+ ↓
+FURNITURE SECTION
+ ↓
+KITCHEN
+ ↓
+COUNTER
+ ↓
+TABLE
+ ↓
+LIVING ROOM
+ ↓
+BEDROOM / FINAL SECTION
+ ↓
+FINISH
+```
+
+This should be the longest and most advanced level.
+
+Include:
+
+- multiple surfaces
+- multiple jumps
+- shortcuts
+- boost chains
+- stunt sections
+- recovery routes
+- major set pieces
+- multiple visual landmarks
+- checkpoints
+- 3 laps
+
+The final lap should feel different through progression, hazards, or increased intensity where appropriate.
+
+---
+
+# 11. LEVEL DATA MUST BE CENTRALIZED
+
+Create a proper level-definition system.
+
+Each level should define data such as:
+
+```js
+{
+  id,
+  name,
+  world,
+  description,
+  difficulty,
+  laps,
+  controlPoints,
+  sectors,
+  checkpoints,
+  surfaces,
+  jumps,
+  boostPads,
+  shortcuts,
+  hazards,
+  collectibles,
+  challenges,
+  opponents,
+  unlockRequirements,
+  rewards
+}
+```
+
+Do not hard-code level-specific behavior throughout `main.js`.
+
+---
+
+# 12. CHECKPOINT SYSTEM
+
+Implement a real checkpoint system.
+
+Every race level must have:
+
+- ordered checkpoints
+- checkpoint validation
+- wrong-way detection
+- missed checkpoint handling
+- lap validation
+- recovery behavior
+
+Do not allow the player to skip half the track and still complete the lap.
+
+Checkpoint state must work for:
+
+- player
+- AI
+- ghost where relevant
+
+---
+
+# 13. LAP SYSTEM
+
+Every racing level must support:
+
+- 3 laps
+- start/finish detection
+- valid checkpoint progression
+- lap timer
+- best lap
+- total time
+- finish state
+- reset/restart
+
+Do not duplicate lap logic for every world.
+
+Use one race manager.
+
+---
+
+# 14. RACE POSITION SYSTEM
+
+Build a real race-position system.
+
+Track:
+
+- player
+- AI opponents
+- progress around track
+- checkpoints
+- lap
+- distance to next checkpoint
+
+Display:
+
+```text
+1ST
+2ND
+3RD
+4TH
+5TH
+6TH
+```
+
+Position should change dynamically during the race.
+
+---
+
+# 15. AI OPPONENTS
+
+The current project has an autopilot/coaster cruise mode.
+
+That is NOT the same thing as opponent AI.
+
+Create actual racing opponents.
+
+AI should:
+
+- follow the race route
+- accelerate
+- brake
+- corner
+- use boosts
+- take jumps
+- recover
+- make mistakes
+- collide where appropriate
+- finish the race
+- compete for position
+
+Support:
+
+- Easy
+- Normal
+- Hard
+- Expert
+
+AI should have different skill profiles.
+
+Do not simply clone the player's exact movement.
+
+---
+
+# 16. VEHICLE SYSTEM
+
+Build a proper vehicle selection system.
+
+At minimum create several distinct vehicle archetypes.
+
+For example:
+
+### Beach Buggy
+
+Balanced.
+
+### Rally Buggy
+
+Better acceleration and grip.
+
+### Monster Buggy
+
+Heavy but powerful.
+
+### Mini Racer
+
+Fast and lightweight.
+
+### Stunt Buggy
+
+Better jump/air control.
+
+The exact names/designs can remain original.
+
+Each must use data-driven parameters.
+
+---
+
+# 17. VEHICLE SELECT SCREEN
+
+Create:
+
+- vehicle cards
+- preview
+- stats
+- locked/unlocked state
+- selection
+- confirmation
+
+Stats:
+
+```text
+SPEED
+ACCELERATION
+GRIP
+DRIFT
+JUMP
+BOOST
+```
+
+Do not create fake buttons.
+
+Every selectable vehicle must actually affect gameplay.
+
+---
+
+# 18. GARAGE / CUSTOMIZATION
+
+Create a usable garage.
+
+Include:
+
+- vehicle preview
+- colors
+- wheels
+- bumpers
+- roll cage
+- lights
+- decals
+- cosmetic parts
+
+Where practical, allow unlockable upgrades.
+
+Do not create UI for systems that do not function.
+
+---
+
+# 19. STUNT SYSTEM
+
+Finish the existing stunt foundation.
+
+Implement:
+
+- jump
+- airtime
+- rotation
+- flip
+- roll
+- spin
+- clean landing
+- near miss
+- stunt combo
+- multiplier
+- stunt score
+
+Example:
+
+```text
+AIRTIME +250
+ROTATION +500
+CLEAN LANDING +300
+COMBO x2
+```
+
+Prevent infinite combo exploits.
+
+Reset the combo logically.
+
+---
+
+# 20. BOOST SYSTEM
+
+Boost should be a real racing mechanic.
+
+Sources can include:
+
+- boost pads
+- drift charge
+- stunt rewards
+- collectibles
+- clean racing
+
+Boost should have:
+
+- meter
+- activation
+- effect
+- audio
+- visual effect
+- camera response
+- cooldown/charge rules
+
+AI should also be able to use boost.
+
+---
+
+# 21. SURFACE SYSTEM
+
+Finish and centralize surface physics.
+
+Support:
+
+- plastic
+- wood
+- carpet
+- tile
+- fabric
+- mattress
+- cardboard
+- paper
+- rubber
+- glass
+- metal
+
+Different surfaces should modify appropriate physics parameters.
+
+Also modify:
+
+- tire audio
+- particles
+- skid effects
+- camera feel where appropriate
+
+Do not scatter surface formulas across multiple systems.
+
+---
+
+# 22. SHORTCUT SYSTEM
+
+Every major level should contain at least one meaningful shortcut.
+
+A shortcut should have:
+
+- risk
+- reward
+- alternate route
+- clear visual indication
+- recovery option
+
+Shortcuts should affect race position.
+
+---
+
+# 23. HAZARDS
+
+Add household hazards.
+
+Examples:
+
+- pencils
+- books
+- cables
+- cups
+- controllers
+- toys
+- cushions
+- boxes
+- utensils
+- rolling objects
+
+They should affect racing.
+
+Do not make them purely decorative.
+
+---
+
+# 24. COLLECTIBLES
+
+Implement household collectibles.
+
+Examples:
+
+- toy stars
+- blocks
+- coins
+- stickers
+- batteries
+- marbles
+
+Collectibles should:
+
+- have spawn locations
+- be collectible
+- increase a counter
+- persist where appropriate
+- contribute to progression/challenges
+- work on all levels
+
+---
+
+# 25. CHALLENGE SYSTEM
+
+Create level challenges.
+
+Each level should have at least 3 challenges.
+
+Examples:
+
+```text
+Finish under 60 seconds
+Perform 3 jumps
+Get 2,000 stunt points
+Take the shortcut
+Collect 10 items
+Complete a clean lap
+Beat the level ghost
+```
+
+Challenges must actually track progress.
+
+---
+
+# 26. PROGRESSION
+
+Create actual progression.
+
+Example:
+
+```text
+Desk
+↓
+Bedroom
+↓
+Living Room
+↓
+Kitchen
+↓
+Whole House
+```
+
+Progression can require:
+
+- race completion
+- challenge score
+- stars
+- achievements
+
+Do not lock the player behind arbitrary fake UI.
+
+---
+
+# 27. REWARDS
+
+After races, award:
+
+- stars
+- coins/points
+- unlocks
+- vehicle parts
+- new vehicles
+- challenges
+
+Create a meaningful results screen.
+
+Display:
+
+```text
+POSITION
+TOTAL TIME
+BEST LAP
+STUNT SCORE
+COLLECTIBLES
+CHALLENGES
+REWARD
+NEW UNLOCKS
+```
+
+---
+
+# 28. SAVE SYSTEM
+
+Implement a proper versioned local save system.
+
+Persist:
+
+- unlocked levels
+- unlocked vehicles
+- vehicle customization
+- best times
+- best laps
+- challenge progress
+- collectibles
+- achievements
+- settings
+
+Example:
+
+```js
+{
+  version: 1,
+  profile: {},
+  progression: {},
+  vehicles: {},
+  levels: {},
+  achievements: {},
+  settings: {}
+}
+```
+
+Include migration support for future schema versions.
+
+---
+
+# 29. MAIN MENU
+
+Create a proper game-facing main menu.
+
+Include:
+
+- Play
+- World Select
+- Garage
+- Challenges
+- Achievements
+- Settings
+
+Do not retain prototype-only controls as the primary navigation.
+
+Developer/debug controls may remain available behind a developer/debug mode.
+
+---
+
+# 30. WORLD SELECT
+
+The project already has a world selector.
+
+Make it the actual central level-selection flow.
+
+Show:
+
+```text
+DESK
+BEDROOM
+LIVING ROOM
+KITCHEN
+WHOLE HOUSE
+```
+
+For each:
+
+- thumbnail/preview
+- difficulty
+- best time
+- stars
+- unlock state
+- description
+
+Every selection must load the correct playable level.
+
+---
+
+# 31. PROTOTYPE UI CLEANUP
+
+The current project still exposes prototype-style controls such as:
+
+- office/living toggle
+- prop scatter/reset tools
+- autoplay controls
+- developer-like controls
+
+Do not necessarily delete these.
+
+Move developer tools behind:
+
+```text
+Developer Mode
+```
+
+The normal player should see a polished game interface.
+
+---
+
+# 32. MOBILE
+
+The final game must work on Android.
+
+Preserve current Capacitor setup.
+
+Support:
+
+- touch acceleration
+- steering
+- brake/reverse
+- jump
+- boost
+- pause
+- menu navigation
+- level select
+- garage
+
+Make touch buttons comfortable and readable.
+
+---
+
+# 33. PAUSE MENU
+
+Implement an actual pause system.
+
+Include:
+
+- Resume
+- Restart
+- Controls
+- Settings
+- Quit to Menu
+
+Physics and timers must properly pause.
+
+---
+
+# 34. SETTINGS
+
+Implement real settings.
+
+At minimum:
+
+- master volume
+- sound effects
+- music/audio
+- graphics quality
+- camera sensitivity
+- steering sensitivity
+- vibration/haptics
+- mobile control size
+- screen shake
+- performance mode
+
+Persist settings.
+
+---
+
+# 35. RESULTS SCREEN
+
+Create a polished results screen.
+
+Show:
+
+```text
+RACE COMPLETE
+
+1ST PLACE
+
+TOTAL TIME
+BEST LAP
+STUNT SCORE
+
+COLLECTIBLES
+CHALLENGES
+
+★ ★ ★ ☆ ☆
+
+REWARDS
+
+NEW VEHICLE UNLOCKED
+```
+
+Buttons:
+
+- Next Level
+- Retry
+- Level Select
+- Main Menu
+
+---
+
+# 36. GHOSTS
+
+Keep the existing ghost functionality.
+
+Integrate it into the finished game.
+
+Allow:
+
+- personal best ghost
+- best lap
+- ghost toggle
+- ghost comparison
+- post-race ghost result
+
+Do not force the ghost system to behave as an opponent unless desired.
+
+---
+
+# 37. ACHIEVEMENTS
+
+The existing AchievementManager should become part of the actual progression system.
+
+Expand achievements beyond the current prototype set.
+
+Include level-specific achievements.
+
+Examples:
+
+- First Victory
+- Bedroom Master
+- Living Room Legend
+- Kitchen King
+- Whole House Champion
+- Stunt Master
+- Shortcut Specialist
+- Clean Racer
+- Ghost Hunter
+- Collector
+- Completionist
+
+Make them persistent.
+
+---
+
+# 38. AUDIO
+
+Every important gameplay action needs feedback.
+
+Support:
+
+- engine
+- acceleration
+- braking
+- drifting
+- jump
+- landing
+- collision
+- boost
+- checkpoint
+- stunt
+- collectible
+- achievement
+- countdown
+- finish
+- unlock
+- menu interaction
+
+Keep the existing audio assets where useful.
+
+---
+
+# 39. VISUAL POLISH
+
+The current build should no longer look like several prototypes placed beside each other.
+
+Create a unified visual language.
+
+Improve:
+
+- lighting
+- materials
+- shadows
+- scale
+- track readability
+- effects
+- stunt feedback
+- UI consistency
+- world transitions
+- camera
+- menus
+
+The player should immediately understand:
+
+> "I am a tiny toy buggy inside a giant home."
+
+---
+
+# 40. CAMERA
+
+Support:
+
+- race chase camera
+- high-speed FOV change
+- jump camera response
+- landing camera response
+- boost camera response
+- finish camera
+- menu/cinematic camera
+
+Avoid excessive motion sickness.
+
+---
+
+# 41. GAME LOOP STABILITY
+
+Every level must handle:
+
+- start
+- countdown
+- race
+- checkpoint progression
+- lap progression
+- finish
+- restart
+- pause
+- quit
+- re-entry
+- world change
+
+There should be no state where the game becomes stuck.
+
+---
+
+# 42. WRONG-WAY / RECOVERY
+
+Implement:
+
+- wrong-way indicator
+- stuck detection
+- recovery/reset
+- respawn at latest checkpoint
+- penalty handling
+
+The player should never have to reload the entire page because the buggy gets stuck.
+
+---
+
+# 43. LEVEL-SPECIFIC SET PIECES
+
+Make each level memorable.
+
+Desk:
+- office equipment
+- stationery
+- keyboard
+- monitor area
+- desk props
+
+Bedroom:
+- bed jump
+- pillow section
+- toy shelf
+- carpet
+
+Living Room:
+- sofa
+- coffee table
+- cushions
+- TV area
+
+Kitchen:
+- tile
+- counter
+- island
+- table
+- chair slalom
+
+Whole House:
+- cross-room route
+- major jumps
+- combined surfaces
+- final large stunt section
+
+---
+
+# 44. LEVEL BALANCE
+
+Each level should have a difficulty progression.
+
+Suggested:
+
+```text
+Desk        EASY
+Bedroom     EASY / NORMAL
+Living      NORMAL
+Kitchen     HARD
+Whole House HARD / EXPERT
+```
+
+The player should learn mechanics gradually.
+
+Do not make the first level brutally difficult.
+
+---
+
+# 45. THREE-LAP VARIATION
+
+Do not make all three laps completely identical.
+
+Where practical, introduce subtle variation:
+
+- dynamic props
+- changing hazards
+- alternate shortcuts
+- collectible availability
+- stunt opportunities
+- AI behavior
+- final-lap intensity
+
+Do this without making the race unfair.
+
+---
+
+# 46. LEVEL COMPLETION STANDARD
+
+A level is NOT finished merely because:
+
+- it loads
+- the environment appears
+- the buggy can drive
+- a spline exists
+
+A completed level requires:
+
+```text
+ENVIRONMENT
++
+TRACK
++
+PHYSICS
++
+CHECKPOINTS
++
+LAPS
++
+START
++
+COUNTDOWN
++
+BOOSTS
++
+JUMPS
++
+STUNTS
++
+HAZARDS
++
+SHORTCUT
++
+AI
++
+POSITION
++
+FINISH
++
+RESULTS
++
+REWARDS
++
+PROGRESSION
++
+SAVE DATA
+```
+
+Every core level should satisfy this standard.
+
+---
+
+# 47. DO NOT LEAVE PLACEHOLDERS
+
+Do not leave:
+
+- TODO gameplay systems
+- fake buttons
+- dead menus
+- empty level cards
+- nonfunctional vehicle options
+- pretend multiplayer
+- fake unlocks
+- fake challenge progress
+- visual-only checkpoints
+- decorative collectibles that cannot be collected
+
+If a feature is represented in the UI, it should work.
+
+---
+
+# 48. MULTIPLAYER
+
+Do NOT spend the remaining development time building a full online multiplayer service.
+
+Instead:
+
+- keep the game architecture ready for multiplayer
+- keep race state serializable
+- keep vehicle/player state modular
+- keep AI/ghost logic separate
+
+But prioritize finishing the actual single-player game first.
+
+The game must be complete without requiring a server.
+
+---
+
+# 49. CODE ARCHITECTURE
+
+`src/main.js` is currently very large.
+
+Do not attempt a reckless one-shot rewrite.
+
+Refactor incrementally into:
+
+```text
+src/
+├── game/
+│   ├── GameManager.js
+│   ├── RaceManager.js
+│   ├── LevelManager.js
+│   ├── ProgressionManager.js
+│   ├── ChallengeManager.js
+│   ├── AchievementManager.js
+│   └── SaveManager.js
+│
+├── vehicles/
+│   ├── VehicleManager.js
+│   ├── VehicleDefinitions.js
+│   └── VehicleCustomization.js
+│
+├── ai/
+│   ├── OpponentManager.js
+│   └── OpponentController.js
+│
+├── physics/
+│   ├── KartPhysicsController.js
+│   ├── SurfacePhysics.js
+│   └── VehicleProfiles.js
+│
+├── levels/
+│   ├── LevelCatalog.js
+│   ├── LevelDefinitions.js
+│   └── CheckpointManager.js
+│
+├── ui/
+│   ├── MainMenu.js
+│   ├── WorldSelect.js
+│   ├── VehicleSelect.js
+│   ├── Garage.js
+│   ├── HUD.js
+│   ├── PauseMenu.js
+│   └── ResultsScreen.js
+│
+└── scene/
+    └── ...
+```
+
+Only refactor when it makes the system cleaner and safer.
+
+---
+
+# 50. BUILD AND TEST CONTINUOUSLY
+
+After meaningful changes:
+
+Run:
+
+```bash
+npm install
+npm run lint
+npm run build
+```
+
+Fix all errors.
+
+Then test the application.
+
+If browser testing is available, test:
+
+```text
+Desk
+Bedroom
+Living
+Kitchen
+Whole House
+```
+
+Also test mobile behavior.
+
+---
+
+# 51. DO NOT CLAIM SOMETHING WORKS IF IT WAS NOT TESTED
+
+Never say:
+
+- "done"
+- "working"
+- "merged"
+- "build passes"
+
+unless the evidence supports it.
+
+Be explicit about what was actually verified.
+
+---
+
+# 52. GIT
+
+Use clean feature branches.
+
+Examples:
+
+```text
+feature/final-game-completion
+feature/race-progression
+feature/opponent-ai
+feature/vehicle-system
+feature/level-completion
+feature/mobile-finalization
+```
+
+Do not blindly merge obsolete branches.
+
+Compare branches first.
+
+Preserve existing work.
+
+Do not delete branches unless explicitly asked.
+
+---
+
+# 53. IMPLEMENTATION ORDER
+
+Do not randomly jump between systems.
+
+Use this priority:
+
+## PHASE 1 — STABILITY
+
+Fix:
+
+- build errors
+- duplicate code
+- broken imports
+- broken world loading
+- broken race state
+- broken resets
+
+## PHASE 2 — CORE RACE SYSTEM
+
+Build:
+
+- LevelManager
+- RaceManager
+- checkpoints
+- lap validation
+- position system
+- restart
+- pause
+- finish
+
+## PHASE 3 — COMPLETE ALL FIVE LEVELS
+
+Finish:
+
+- Desk
+- Bedroom
+- Living Room
+- Kitchen
+- Whole House
+
+## PHASE 4 — OPPONENTS
+
+Add real AI racers.
+
+## PHASE 5 — VEHICLES
+
+Add vehicle selection and distinct vehicle behavior.
+
+## PHASE 6 — PROGRESSION
+
+Add:
+
+- unlocks
+- rewards
+- stars
+- challenge tracking
+- save system
+
+## PHASE 7 — STUNTS / COLLECTIBLES / CHALLENGES
+
+Connect all these systems to every level.
+
+## PHASE 8 — MENUS / UI
+
+Polish the player-facing experience.
+
+## PHASE 9 — AUDIO / EFFECTS
+
+Finish feedback.
+
+## PHASE 10 — MOBILE / ANDROID
+
+Verify the complete game on touch.
+
+## PHASE 11 — POLISH
+
+Camera, lighting, performance, consistency, edge cases.
+
+---
+
+# 54. DEFINITION OF DONE
+
+The game is considered finished only when a new player can:
+
+1. Launch RACES.
+2. Enter the main menu.
+3. Select a level.
+4. Select a vehicle.
+5. Start a race.
+6. Race against opponents.
+7. Pass checkpoints.
+8. Complete 3 laps.
+9. Use jumps.
+10. Use boosts.
+11. Perform stunts.
+12. Take shortcuts.
+13. Collect items.
+14. Complete challenges.
+15. Finish the race.
+16. See their results.
+17. Receive rewards.
+18. Unlock new content.
+19. Save progress.
+20. Return later and continue.
+21. Restart any completed level.
+22. Change vehicles.
+23. Change settings.
+24. Play on Android.
+25. Complete every available level.
+
+There must be a clear beginning, middle and end to the game.
+
+---
+
+# 55. MOST IMPORTANT REQUEST
+
+Do not stop at "the level loads."
+
+Do not stop at "the button exists."
+
+Do not stop at "the world looks good."
+
+Do not stop at "the system is architected."
+
+Finish the actual gameplay.
+
+Make the five worlds into actual finished racing levels.
+
+Connect all gameplay systems together.
+
+Remove prototype-only behavior from the normal player experience.
+
+Make the game feel like a finished arcade racing game rather than a technology demonstration.
+
+---
+
+# FINAL COMMAND
+
+Take the uploaded project and transform it into the complete version of RACES.
+
+First audit what is genuinely implemented.
+
+Then identify every missing feature required to finish the game.
+
+Then implement the missing systems in a logical order.
+
+Finish every level.
+
+Finish every race loop.
+
+Finish progression.
+
+Finish opponents.
+
+Finish vehicles.
+
+Finish challenges.
+
+Finish rewards.
+
+Finish save data.
+
+Finish menus.
+
+Finish mobile behavior.
+
+Fix all build and runtime errors encountered along the way.
+
+Refactor where necessary.
+
+Do not leave major TODOs.
+
+Do not create fake functionality.
+
+Do not repeatedly tell me what I could do next.
+
+**Actually implement the remaining game.**
+
+The final product should feel like:
+
+> **A complete, polished, replayable indoor beach-buggy arcade racing game in which tiny vehicles race through a giant household across the Desk, Bedroom, Living Room, Kitchen and Whole House levels.**

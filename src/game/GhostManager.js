@@ -2,13 +2,14 @@ import * as THREE from 'three';
 
 /**
  * GhostManager
- * Records the player's best lap trajectory and provides smooth interpolation
- * for ghost car playback on subsequent laps to visualize performance improvement.
+ * Records the player's best lap trajectory scoped per levelId and provides
+ * smooth zero-GC interpolation for ghost car playback and live lap deltas.
  */
 export class GhostManager {
   constructor(options = {}) {
-    this.storageKey = options.storageKey || 'desk_racer_ghost_best_lap_v1';
-    this.sampleInterval = options.sampleInterval || 0.030; // ~33 Hz recording rate
+    this.levelId = options.levelId || 'desk';
+    this.storageKey = options.storageKey || `desk_racer_ghost_${this.levelId}_v2`;
+    this.sampleInterval = options.sampleInterval || 0.03; // ~33 Hz
 
     this.isRecording = false;
     this.currentLapSamples = [];
@@ -17,9 +18,8 @@ export class GhostManager {
     this.bestLapTime = null;
     this.bestLapSamples = null;
 
-    this.enabled = true;
+    this.enabled = options.enabled !== undefined ? Boolean(options.enabled) : true;
 
-    // Reusable math objects for zero-GC interpolation
     this._pos0 = new THREE.Vector3();
     this._pos1 = new THREE.Vector3();
     this._quat0 = new THREE.Quaternion();
@@ -42,22 +42,42 @@ export class GhostManager {
       finished: false,
     };
 
-    // Load persisted best lap from localStorage if available
+    this.loadPersistedGhost();
+  }
+
+  setLevel(levelId) {
+    const nextId = levelId || 'desk';
+    this.levelId = nextId;
+    this.storageKey = `desk_racer_ghost_${nextId}_v2`;
+    this.isRecording = false;
+    this.currentLapSamples = [];
+    this.lastSampleTime = -1;
+    this.bestLapTime = null;
+    this.bestLapSamples = null;
     this.loadPersistedGhost();
   }
 
   loadPersistedGhost() {
     try {
-      const saved = localStorage.getItem(this.storageKey);
+      let saved = localStorage.getItem(this.storageKey);
+      // Fallback migration for legacy desk ghost key
+      if (!saved && this.levelId === 'desk') {
+        saved = localStorage.getItem('desk_racer_ghost_best_lap_v1');
+      }
       if (saved) {
         const data = JSON.parse(saved);
-        if (data && typeof data.bestLapTime === 'number' && Array.isArray(data.samples) && data.samples.length >= 2) {
+        if (
+          data &&
+          typeof data.bestLapTime === 'number' &&
+          Array.isArray(data.samples) &&
+          data.samples.length >= 2
+        ) {
           this.bestLapTime = data.bestLapTime;
           this.bestLapSamples = data.samples;
         }
       }
     } catch (_err) {
-      // Ignore localStorage errors (e.g. private browsing quota)
+      // Ignore storage failures
     }
   }
 
@@ -65,13 +85,14 @@ export class GhostManager {
     try {
       if (this.bestLapTime !== null && this.bestLapSamples && this.bestLapSamples.length >= 2) {
         const payload = JSON.stringify({
+          levelId: this.levelId,
           bestLapTime: this.bestLapTime,
           samples: this.bestLapSamples,
         });
         localStorage.setItem(this.storageKey, payload);
       }
     } catch (_err) {
-      // Ignore localStorage quota warnings
+      // Ignore storage quota warnings
     }
   }
 
@@ -101,11 +122,8 @@ export class GhostManager {
     this.currentLapSamples = [];
   }
 
-  /**
-   * Records a snapshot of the vehicle state during an active race lap
-   */
   recordSample(lapTime, state) {
-    if (!this.isRecording || lapTime < 0) return;
+    if (!this.isRecording || lapTime < 0 || !state) return;
 
     if (this.lastSampleTime >= 0 && lapTime - this.lastSampleTime < this.sampleInterval) {
       return;
@@ -125,15 +143,10 @@ export class GhostManager {
       steerAngle: Number((state.steerAngle || 0).toFixed(3)),
       driftAngle: Number((state.driftAngle || 0).toFixed(3)),
       boost: Boolean(state.boostActive > 0),
-      s: Number(state.s.toFixed(4)),
+      s: Number((state.s || 0).toFixed(4)),
     });
   }
 
-  /**
-   * Called when the player crosses the finish line for a lap.
-   * If this lap was faster than bestLapTime, it becomes the new best lap ghost!
-   * @return {boolean} true if this lap became the new best ghost lap
-   */
   onLapComplete(lapTime) {
     let wasNewBest = false;
     if (this.isRecording && this.currentLapSamples.length >= 10 && lapTime > 3.0) {
@@ -144,16 +157,11 @@ export class GhostManager {
         wasNewBest = true;
       }
     }
-    // Reset recording buffer for next lap
     this.currentLapSamples = [];
     this.lastSampleTime = -1;
     return wasNewBest;
   }
 
-  /**
-   * Evaluates the interpolated ghost pose for a given lap elapsed time.
-   * Also computes real-time performance delta against player position.
-   */
   getGhostPose(currentLapTime, playerState = null) {
     const out = this._outPose;
     out.active = false;
@@ -169,7 +177,6 @@ export class GhostManager {
     out.bestLapTime = this.bestLapTime;
     out.lapTime = currentLapTime;
 
-    // If current lap time is past best lap finish, hold ghost at finish line or last recorded pose
     if (currentLapTime >= this.bestLapTime) {
       const last = samples[n - 1];
       out.position.set(last.x, last.y, last.z);
@@ -183,9 +190,8 @@ export class GhostManager {
       out.visible = true;
 
       if (playerState) {
-        // Player is behind ghost if currentLapTime > bestLapTime and player has not finished yet
         out.deltaSeconds = currentLapTime - this.bestLapTime;
-        out.isAhead = false; // Player is behind ghost
+        out.isAhead = false;
       }
       return out;
     }
@@ -193,7 +199,6 @@ export class GhostManager {
     out.finished = false;
     out.visible = true;
 
-    // Binary search for sample interval [i0, i1]
     let lo = 0;
     let hi = n - 1;
     while (lo < hi) {
@@ -216,12 +221,10 @@ export class GhostManager {
       alpha = THREE.MathUtils.clamp((currentLapTime - s0.t) / dt, 0.0, 1.0);
     }
 
-    // Interpolate 3D position
     this._pos0.set(s0.x, s0.y, s0.z);
     this._pos1.set(s1.x, s1.y, s1.z);
     out.position.lerpVectors(this._pos0, this._pos1, alpha);
 
-    // Spherical interpolation for smooth rotation
     this._quat0.set(s0.qx, s0.qy, s0.qz, s0.qw);
     this._quat1.set(s1.qx, s1.qy, s1.qz, s1.qw);
     out.quaternion.copy(this._quat0).slerp(this._quat1, alpha);
@@ -232,10 +235,8 @@ export class GhostManager {
     out.boost = s0.boost || s1.boost;
     out.s = THREE.MathUtils.lerp(s0.s, s1.s, alpha);
 
-    // Compute live performance delta against player if playerState is provided
     if (playerState) {
-      // Find the ghost's timestamp when it was at the player's current spline track position state.s
-      const playerS = playerState.s;
+      const playerS = playerState.s || 0;
       let ghostTimeAtPlayerS = -1;
       let minArcDiff = Infinity;
 
@@ -248,9 +249,6 @@ export class GhostManager {
       }
 
       if (ghostTimeAtPlayerS >= 0) {
-        // Delta = player's current time minus ghost's time at this same track point
-        // If delta < 0: player arrived here earlier -> player is FASTER (ahead of ghost)
-        // If delta > 0: player arrived here later -> player is SLOWER (behind ghost)
         out.deltaSeconds = currentLapTime - ghostTimeAtPlayerS;
         out.isAhead = out.deltaSeconds <= 0;
       } else {

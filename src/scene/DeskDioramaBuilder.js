@@ -2262,6 +2262,297 @@ export function buildProceduralDeskDiorama(manifest) {
   root.add(mouseMatGroup);
 
   // -------------------------------------------------------------------------
+  // 8B. ARCHITECTURAL OFFICE STRUCTURES & ACCESSORIES (Rich Office Diorama)
+  // -------------------------------------------------------------------------
+  const officeStructuresGroup = new THREE.Group();
+  officeStructuresGroup.name = 'OfficeStructuresGroup';
+
+  const leatherBlotterMat = new THREE.MeshStandardMaterial({
+    name: 'Mat_LeatherBlotter',
+    color: 0x181a20,
+    roughness: 0.82,
+    metalness: 0.04,
+  });
+
+  const manilaPaperMat = new THREE.MeshStandardMaterial({
+    name: 'Mat_ManilaFolder',
+    color: 0xf3e8cb,
+    roughness: 0.78,
+    metalness: 0.01,
+  });
+
+  const concreteMat = new THREE.MeshStandardMaterial({
+    name: 'Mat_PlanterConcrete',
+    color: 0xd4d7de,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+
+  const succulentMat = new THREE.MeshStandardMaterial({
+    name: 'Mat_SucculentLeaf',
+    color: 0x3b7a54,
+    roughness: 0.35,
+    metalness: 0.02,
+  });
+
+  const coffeeLiquidMat = new THREE.MeshStandardMaterial({
+    name: 'Mat_EspressoCoffee',
+    color: 0x1e120b,
+    roughness: 0.16,
+    metalness: 0.10,
+  });
+
+  const corkCoasterMat = new THREE.MeshStandardMaterial({
+    name: 'Mat_CorkCoaster',
+    color: 0xc49868,
+    roughness: 0.88,
+    metalness: 0.02,
+  });
+
+  // 1. Executive Vegan Leather Desk Blotter Mat (0.84m x 0.36m x 0.0022m)
+  const blotterMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.84, 0.0022, 0.36),
+    leatherBlotterMat
+  );
+  blotterMesh.position.set(-0.020, 0.0011, 0.135);
+  blotterMesh.receiveShadow = true;
+  officeStructuresGroup.add(blotterMesh);
+
+  // 2. Elevated Monitor Shelf Riser (0.64m x 0.16m x 0.048m under the monitor)
+  const riserGroup = new THREE.Group();
+  riserGroup.name = 'MonitorShelfRiser';
+  riserGroup.position.set(0.010, 0.0, -0.245);
+
+  const riserTop = new THREE.Mesh(
+    new THREE.BoxGeometry(0.64, 0.016, 0.16),
+    oakMat
+  );
+  riserTop.position.set(0, 0.040, 0);
+  riserTop.castShadow = true;
+  riserTop.receiveShadow = true;
+  riserGroup.add(riserTop);
+
+  // 4 Anodized Aluminum Cylinder Feet
+  for (const [fx, fz] of [[-0.29, -0.065], [0.29, -0.065], [-0.29, 0.065], [0.29, 0.065]]) {
+    const foot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.008, 0.008, 0.032, 16),
+      gunmetalAlumMat
+    );
+    foot.position.set(fx, 0.016, fz);
+    foot.castShadow = true;
+    riserGroup.add(foot);
+  }
+  officeStructuresGroup.add(riserGroup);
+
+  // 3. Multi-Tier Slanted Wire Mesh & Walnut Document Paper Tray
+  const trayGroup = new THREE.Group();
+  trayGroup.name = 'MultiTierPaperTray';
+  trayGroup.position.set(-0.435, 0.0, -0.160);
+  trayGroup.rotation.y = 0.12;
+
+  // 3 Stacked Horizontal Document Shelves with Real Folders
+  for (let i = 0; i < 3; i++) {
+    const shelfY = 0.012 + i * 0.038;
+    const trayBase = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.006, 0.22),
+      gunmetalAlumMat
+    );
+    trayBase.position.set(0, shelfY, 0);
+    trayBase.castShadow = true;
+    trayGroup.add(trayBase);
+
+    // Manila File Folder resting on shelf
+    const folder = new THREE.Mesh(
+      new THREE.BoxGeometry(0.145, 0.004, 0.205),
+      manilaPaperMat
+    );
+    folder.position.set(0.004, shelfY + 0.005, -0.004);
+    folder.castShadow = true;
+    trayGroup.add(folder);
+
+    // Colored Index Tab
+    const tabColors = [0x2563eb, 0xdc2626, 0x16a34a];
+    const tabMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.032, 0.002, 0.014),
+      new THREE.MeshStandardMaterial({ color: tabColors[i], roughness: 0.4 })
+    );
+    tabMesh.position.set(0.045 - i * 0.035, shelfY + 0.007, 0.104);
+    trayGroup.add(tabMesh);
+  }
+
+  // Vertical Wire Mesh Side Brackets
+  for (const sx of [-0.082, 0.082]) {
+    const sideWall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.004, 0.115, 0.225),
+      matteBlackPlasticMat
+    );
+    sideWall.position.set(sx, 0.057, 0);
+    sideWall.castShadow = true;
+    trayGroup.add(sideWall);
+  }
+  officeStructuresGroup.add(trayGroup);
+
+  // 4. Fluted Ceramic Desk Pen Caddy (Holding upright stationary)
+  const caddyGroup = new THREE.Group();
+  caddyGroup.name = 'FlutedDeskPenCaddy';
+  caddyGroup.position.set(-0.235, 0.0, -0.165);
+
+  const caddyCup = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.020, 0.018, 0.054, 20),
+    new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.35, metalness: 0.12 })
+  );
+  caddyCup.position.set(0, 0.027, 0);
+  caddyCup.castShadow = true;
+  caddyGroup.add(caddyCup);
+
+  // Upright Pens & Pencils sticking out of the caddy
+  const uprightProps = [
+    { type: 'pen', rot: [0.15, 0.3, 0.1], col: 0x0a84ff, len: 0.11 },
+    { type: 'pencil', rot: [-0.18, 0.8, -0.12], col: 0xf7b71d, len: 0.12 },
+    { type: 'highlighter', rot: [0.08, -0.6, 0.16], col: 0xf3ea10, len: 0.095 },
+    { type: 'pen_silver', rot: [-0.12, -1.1, -0.1], col: 0xd8dde8, len: 0.115 },
+  ];
+  for (const p of uprightProps) {
+    const penStem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0035, 0.0035, p.len, 12),
+      new THREE.MeshStandardMaterial({ color: p.col, roughness: 0.3, metalness: 0.2 })
+    );
+    penStem.position.set(0, 0.048, 0);
+    penStem.rotation.set(p.rot[0], p.rot[1], p.rot[2]);
+    penStem.castShadow = true;
+    caddyGroup.add(penStem);
+  }
+  officeStructuresGroup.add(caddyGroup);
+
+  // 5. Perpetual Wooden Desk Calendar Block ("NOV 12")
+  const calGroup = new THREE.Group();
+  calGroup.name = 'WoodenPerpetualCalendar';
+  calGroup.position.set(-0.335, 0.0, 0.035);
+  calGroup.rotation.y = 0.15;
+
+  const calBase = new THREE.Mesh(
+    new THREE.BoxGeometry(0.052, 0.012, 0.038),
+    oakMat
+  );
+  calBase.position.set(0, 0.006, 0);
+  calBase.castShadow = true;
+  calGroup.add(calBase);
+
+  // Two Numbered Date Dice Blocks ("1" and "2")
+  for (const [dx, val] of [[-0.011, '1'], [0.011, '2']]) {
+    const dice = new THREE.Mesh(
+      new THREE.BoxGeometry(0.018, 0.018, 0.018),
+      whiteCeramicMat
+    );
+    dice.position.set(dx, 0.021, 0);
+    dice.castShadow = true;
+    calGroup.add(dice);
+  }
+  officeStructuresGroup.add(calGroup);
+
+  // 6. Concrete Hexagonal Succulent Planter
+  const plantGroup = new THREE.Group();
+  plantGroup.name = 'DeskSucculentPlanter';
+  plantGroup.position.set(0.168, 0.0, -0.165);
+
+  const potMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.024, 0.019, 0.038, 6),
+    concreteMat
+  );
+  potMesh.position.set(0, 0.019, 0);
+  potMesh.castShadow = true;
+  plantGroup.add(potMesh);
+
+  // Fleshy Rosette Succulent Petals
+  for (let r = 0; r < 14; r++) {
+    const petalAngle = (r / 14) * Math.PI * 2 + (r % 2) * 0.2;
+    const dist = 0.008 + (r % 3) * 0.004;
+    const petal = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0065, 8, 8),
+      succulentMat
+    );
+    petal.scale.set(0.65, 0.35, 1.4);
+    petal.position.set(Math.cos(petalAngle) * dist, 0.039 + (r % 2) * 0.003, Math.sin(petalAngle) * dist);
+    petal.rotation.set(0.35, -petalAngle, 0);
+    petal.castShadow = true;
+    plantGroup.add(petal);
+  }
+  officeStructuresGroup.add(plantGroup);
+
+  // 7. Ceramic Coffee Mug & Spoon on Hexagonal Cork Coaster
+  const mugGroup = new THREE.Group();
+  mugGroup.name = 'DeskCoffeeMug';
+  mugGroup.position.set(0.448, 0.0, 0.012);
+
+  // Hexagonal Cork Coaster
+  const coaster = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.034, 0.034, 0.003, 6),
+    corkCoasterMat
+  );
+  coaster.position.set(0, 0.0015, 0);
+  coaster.receiveShadow = true;
+  mugGroup.add(coaster);
+
+  // Ceramic Mug Body
+  const mugBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.022, 0.048, 20),
+    whiteCeramicMat
+  );
+  mugBody.position.set(0, 0.027, 0);
+  mugBody.castShadow = true;
+  mugGroup.add(mugBody);
+
+  // Mug Handle
+  const handle = new THREE.Mesh(
+    new THREE.TorusGeometry(0.013, 0.0032, 8, 16, Math.PI),
+    whiteCeramicMat
+  );
+  handle.position.set(0.026, 0.027, 0);
+  handle.rotation.z = -Math.PI / 2;
+  mugGroup.add(handle);
+
+  // Dark Espresso Coffee Surface with Crema Ring
+  const coffeeSurface = new THREE.Mesh(
+    new THREE.CircleGeometry(0.022, 18),
+    coffeeLiquidMat
+  );
+  coffeeSurface.rotateX(-Math.PI / 2);
+  coffeeSurface.position.set(0, 0.044, 0);
+  mugGroup.add(coffeeSurface);
+
+  // Angled Stainless Steel Spoon
+  const spoon = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0015, 0.0015, 0.052, 8),
+    gunmetalAlumMat
+  );
+  spoon.position.set(-0.008, 0.046, -0.008);
+  spoon.rotation.set(0.35, 0, -0.35);
+  mugGroup.add(spoon);
+  officeStructuresGroup.add(mugGroup);
+
+  // 8. Brushed Aluminum Desk Cable Grommet with Braided Cables
+  const grommetGroup = new THREE.Group();
+  grommetGroup.name = 'DeskCableGrommet';
+  grommetGroup.position.set(0.010, 0.0006, -0.285);
+
+  const grommetRing = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.019, 0.019, 0.002, 24),
+    gunmetalAlumMat
+  );
+  grommetGroup.add(grommetRing);
+
+  const grommetCap = new THREE.Mesh(
+    new THREE.CircleGeometry(0.014, 20),
+    matteBlackPlasticMat
+  );
+  grommetCap.rotateX(-Math.PI / 2);
+  grommetCap.position.y = 0.0012;
+  grommetGroup.add(grommetCap);
+  officeStructuresGroup.add(grommetGroup);
+
+  root.add(officeStructuresGroup);
+
+  // -------------------------------------------------------------------------
   // 9. PERSISTENT NIGHT-SCENE DESK GLOW GROUP (`nightGlowGroup`)
   //    Remains visible even when `desk_props.glb` hides `diorama.root`:
   //    - Vivid Cyan RGB Mousepad Perimeter Border (`radius = 2.25mm`, `borderY = 0.0020`, `toneMapped: false`)
@@ -3142,6 +3433,16 @@ export function buildProceduralDeskDiorama(manifest) {
     glbMicLedMaterials,
     goldenWindowMaterials,
     calibrateDeskPropsGlb,
+    officeStructuresGroup,
+    setOfficeStructuresVisible: (vis) => {
+      officeStructuresGroup.visible = Boolean(vis);
+    },
+    setOfficeDeskVisible: (vis) => {
+      deskMesh.visible = Boolean(vis);
+      frameUnder.visible = Boolean(vis);
+      officeStructuresGroup.visible = Boolean(vis);
+      if (typeof setPropsVisible === 'function') setPropsVisible(vis);
+    },
     updateLightingMaterials,
     setMonitorHighScoresVisible,
   };

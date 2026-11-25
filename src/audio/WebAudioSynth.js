@@ -78,7 +78,10 @@ export function createDeskRacerHybridAudio(options = {}) {
   let rumbleLowpass = null;
   let rumbleOutGain = null;
 
-  // User-tunable parameters
+  // User-tunable volume buses & parameters
+  let userMasterMult = options.masterMultiplier ?? 0.85;
+  let userSfxMult = options.sfxMultiplier ?? 0.90;
+  let userEngineMult = options.engineMultiplier ?? 0.85;
   let userRumbleAmount = options.rumbleAmount ?? 1.0;
   let userSputterAmount = options.sputterAmount ?? 1.0;
 
@@ -392,6 +395,15 @@ export function createDeskRacerHybridAudio(options = {}) {
     }
   }
 
+  function setVolumes({ master, sfx, engine } = {}) {
+    if (typeof master === 'number') userMasterMult = Math.max(0, Math.min(1.5, master));
+    if (typeof sfx === 'number') userSfxMult = Math.max(0, Math.min(1.5, sfx));
+    if (typeof engine === 'number') userEngineMult = Math.max(0, Math.min(1.5, engine));
+    if (masterGain && ctx && enabled) {
+      masterGain.gain.setTargetAtTime(masterVolume * userMasterMult, ctx.currentTime, 0.04);
+    }
+  }
+
   function setEnabled(state) {
     enabled = Boolean(state);
     if (enabled) {
@@ -400,7 +412,7 @@ export function createDeskRacerHybridAudio(options = {}) {
         ctx.resume();
       }
       if (masterGain && ctx) {
-        masterGain.gain.setTargetAtTime(masterVolume, ctx.currentTime, 0.05);
+        masterGain.gain.setTargetAtTime(masterVolume * userMasterMult, ctx.currentTime, 0.05);
       }
     } else if (masterGain && ctx) {
       masterGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05);
@@ -604,12 +616,16 @@ export function createDeskRacerHybridAudio(options = {}) {
     const targetCurbGain =
       (state.curbRumble || 0) > 0.05 ? Math.min(0.48, state.curbRumble * 0.48) : 0.0;
 
+    const surfPitch = state.surfaceTirePitchMult || 1.0;
+    if (engineBusGain) {
+      engineBusGain.gain.setTargetAtTime(Math.max(0.02, userEngineMult), now, 0.05);
+    }
     if (loopNodes.drift) {
-      loopNodes.drift.gain.gain.setTargetAtTime(targetDriftGain, now, 0.04);
-      loopNodes.drift.src.playbackRate.setTargetAtTime(0.92 + 0.18 * smoothNormSpeed, now, 0.05);
+      loopNodes.drift.gain.gain.setTargetAtTime(targetDriftGain * userSfxMult, now, 0.04);
+      loopNodes.drift.src.playbackRate.setTargetAtTime((0.92 + 0.18 * smoothNormSpeed) * surfPitch, now, 0.05);
     }
     if (loopNodes.curb) {
-      loopNodes.curb.gain.gain.setTargetAtTime(targetCurbGain, now, 0.03);
+      loopNodes.curb.gain.gain.setTargetAtTime(targetCurbGain * userSfxMult, now, 0.03);
       loopNodes.curb.src.playbackRate.setTargetAtTime(0.88 + 0.32 * smoothNormSpeed, now, 0.04);
     }
 
@@ -765,7 +781,7 @@ export function createDeskRacerHybridAudio(options = {}) {
       { freq: 659.25, start: 0.07, dur: 0.34, gain: 0.14 },
       { freq: 783.99, start: 0.14, dur: 0.36, gain: 0.15 },
       { freq: 987.77, start: 0.21, dur: 0.42, gain: 0.15 },
-      { freq: 1046.5, start: 0.29, dur: 0.92, gain: 0.19 },
+      { freq: 1046.50, start: 0.28, dur: 0.65, gain: 0.18 },
     ];
 
     arpeggio.forEach(({ freq, start, dur, gain }) => {
@@ -787,15 +803,265 @@ export function createDeskRacerHybridAudio(options = {}) {
     });
   }
 
+  function playPropClatterSound(intensity = 0.5, type = 'tap') {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const clampedIntensity = Math.min(1.2, Math.max(0.1, intensity));
+
+    if (type === 'reset') {
+      const resetOsc = ctx.createOscillator();
+      const resetGain = ctx.createGain();
+      resetOsc.type = 'triangle';
+      resetOsc.frequency.setValueAtTime(440, now);
+      resetOsc.frequency.exponentialRampToValueAtTime(880, now + 0.12);
+      resetGain.gain.setValueAtTime(0.0001, now);
+      resetGain.gain.linearRampToValueAtTime(0.08, now + 0.02);
+      resetGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      resetOsc.connect(resetGain);
+      resetGain.connect(masterGain);
+      resetOsc.start(now);
+      resetOsc.stop(now + 0.15);
+      return;
+    }
+
+    const dur = type === 'pen_roll' ? 0.055 : 0.038;
+    const freq = type === 'pen_roll' ? 1400 + Math.random() * 800 : 2200 + Math.random() * 1200;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(freq, now);
+    filter.Q.value = 4.2;
+
+    const gain = ctx.createGain();
+    const peakVol = (type === 'pen_roll' ? 0.07 : 0.09) * clampedIntensity;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peakVol, now + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    filter.connect(gain);
+    gain.connect(masterGain);
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.72, now + dur);
+    osc.connect(filter);
+
+    osc.start(now);
+    osc.stop(now + dur + 0.01);
+  }
+
+  function playAchievementSound() {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    // Sparkling rising major-9th triad chime (C5 -> E5 -> G5 -> D6)
+    const notes = [
+      { freq: 523.25, t: 0.00, dur: 0.22, gain: 0.11 },
+      { freq: 659.25, t: 0.06, dur: 0.24, gain: 0.12 },
+      { freq: 783.99, t: 0.12, dur: 0.28, gain: 0.13 },
+      { freq: 1174.66, t: 0.19, dur: 0.48, gain: 0.14 },
+    ];
+    for (const n of notes) {
+      const t0 = now + n.t;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(n.gain, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur);
+      g.connect(masterGain);
+
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(n.freq, t0);
+      osc.connect(g);
+      osc.start(t0);
+      osc.stop(t0 + n.dur + 0.02);
+    }
+  }
+
+  function _sfxGain(basePeak) {
+    return Math.max(0.0001, basePeak * userSfxMult);
+  }
+
+  function playJump(power = 0.5) {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(190 + power * 80, now);
+    o.frequency.exponentialRampToValueAtTime(440 + power * 140, now + 0.14);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(_sfxGain(0.14), now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    o.connect(g);
+    g.connect(masterGain);
+    o.start(now);
+    o.stop(now + 0.18);
+  }
+
+  function playLanding(clean = true, impulse = 0.2) {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = clean ? 'sine' : 'sawtooth';
+    o.frequency.setValueAtTime(clean ? 150 : 120, now);
+    o.frequency.exponentialRampToValueAtTime(clean ? 46 : 36, now + 0.12);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(_sfxGain(clean ? 0.18 + Math.min(0.1, impulse) : 0.22), now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    o.connect(g);
+    g.connect(masterGain);
+    o.start(now);
+    o.stop(now + 0.16);
+  }
+
+  function playBoost(source = 'manual') {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const f = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    o.type = 'sawtooth';
+    const fStart = source === 'pad' ? 280 : 220;
+    o.frequency.setValueAtTime(fStart, now);
+    o.frequency.exponentialRampToValueAtTime(fStart * 2.6, now + 0.28);
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(900, now);
+    f.frequency.exponentialRampToValueAtTime(2800, now + 0.28);
+    f.Q.value = 1.6;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(_sfxGain(0.16), now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+    o.connect(f);
+    f.connect(g);
+    g.connect(masterGain);
+    o.start(now);
+    o.stop(now + 0.34);
+  }
+
+  function playCheckpoint() {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    [659.25, 987.77].forEach((freq, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.value = freq;
+      const t = now + i * 0.045;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(_sfxGain(0.11), t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+      o.connect(g);
+      g.connect(masterGain);
+      o.start(t);
+      o.stop(t + 0.16);
+    });
+  }
+
+  function playStunt(combo = 1) {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const root = 523.25 * Math.pow(1.08, Math.min(5, combo - 1));
+    [root, root * 1.25].forEach((freq, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.value = freq;
+      const t = now + i * 0.04;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(_sfxGain(0.11), t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      o.connect(g);
+      g.connect(masterGain);
+      o.start(t);
+      o.stop(t + 0.2);
+    });
+  }
+
+  function playCollectible(type = 'coin') {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const freqs = type === 'star' ? [880, 1174.66, 1567.98] : [987.77, 1318.5];
+    freqs.forEach((f, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const t = now + i * 0.045;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(_sfxGain(0.12), t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+      o.connect(g);
+      g.connect(masterGain);
+      o.start(t);
+      o.stop(t + 0.16);
+    });
+  }
+
+  function playHazardHit(severity = 0.6) {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    playRailImpact(severity * 1.1);
+  }
+
+  function playWrongWayPing() {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'square';
+    o.frequency.value = 330;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(_sfxGain(0.06), now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    o.connect(g);
+    g.connect(masterGain);
+    o.start(now);
+    o.stop(now + 0.14);
+  }
+
+  function playUnlock() {
+    playAchievementSound();
+  }
+
+  function playMenuClick() {
+    if (!enabled || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(720, now);
+    o.frequency.exponentialRampToValueAtTime(480, now + 0.035);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(_sfxGain(0.05), now + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+    o.connect(g);
+    g.connect(masterGain);
+    o.start(now);
+    o.stop(now + 0.055);
+  }
+
   return {
     preload,
     toggle,
     setEnabled,
+    setVolumes,
     update,
     playLapChime,
     playRaceFinishFanfare,
     playRailImpact,
     playF1CountdownBeep,
+    playPropClatterSound,
+    playAchievementSound,
+    playJump,
+    playLanding,
+    playBoost,
+    playCheckpoint,
+    playStunt,
+    playCollectible,
+    playHazardHit,
+    playWrongWayPing,
+    playUnlock,
+    playMenuClick,
     triggerSputterBurst,
     setRumbleAmount: (v) => {
       userRumbleAmount = Math.max(0.0, Math.min(2.5, Number(v)));

@@ -5,9 +5,12 @@ import * as THREE from 'three';
  * with 4 steerable/spinning wheels, helmeted driver, steering wheel,
  * twin turbo exhaust flames, headlights, and a 120-particle drift spark emitter.
  */
-export function buildMicroKart() {
+export function buildMicroKart(options = {}) {
+  const isOpponent = Boolean(options.isOpponent);
+  const initialProfile = options.vehicleProfile || null;
+
   const kartRoot = new THREE.Group();
-  kartRoot.name = 'Kart1to87Root';
+  kartRoot.name = isOpponent ? 'OpponentKart1to87' : 'Kart1to87Root';
 
   // Inner suspension/drift yaw-roll body group
   const chassisGroup = new THREE.Group();
@@ -15,19 +18,19 @@ export function buildMicroKart() {
   kartRoot.add(chassisGroup);
 
   const redFairingMat = new THREE.MeshStandardMaterial({
-    color: 0xff2b1e,
-    roughness: 0.22,
-    metalness: 0.35,
+    color: initialProfile?.visual?.primaryHex ?? 0xff2b1e,
+    roughness: initialProfile?.visual?.roughness ?? 0.22,
+    metalness: initialProfile?.visual?.metallic ?? 0.35,
   });
 
   const whiteStripeMat = new THREE.MeshStandardMaterial({
-    color: 0xf7f9fc,
+    color: initialProfile?.visual?.decalHex ?? 0xf7f9fc,
     roughness: 0.25,
     metalness: 0.1,
   });
 
   const carbonMat = new THREE.MeshStandardMaterial({
-    color: 0x181b22,
+    color: initialProfile?.visual?.secondaryHex ?? 0x181b22,
     roughness: 0.42,
     metalness: 0.45,
   });
@@ -39,13 +42,13 @@ export function buildMicroKart() {
   });
 
   const goldRimMat = new THREE.MeshStandardMaterial({
-    color: 0xffbb44,
+    color: initialProfile?.visual?.rimHex ?? 0xffbb44,
     roughness: 0.25,
     metalness: 0.85,
   });
 
   const tireRubberMat = new THREE.MeshStandardMaterial({
-    color: 0x121419,
+    color: initialProfile?.visual?.tireHex ?? 0x121419,
     roughness: 0.82,
     metalness: 0.05,
   });
@@ -163,6 +166,7 @@ export function buildMicroKart() {
   chassisGroup.add(numberPlate);
 
   // Left & Right Side Pods
+  const sidePodMeshes = [];
   for (const sx of [-0.0044, 0.0044]) {
     const sidePod = new THREE.Mesh(
       new THREE.BoxGeometry(0.0024, 0.0024, 0.0076),
@@ -171,6 +175,7 @@ export function buildMicroKart() {
     sidePod.position.set(sx, 0.0024, -0.0004);
     sidePod.castShadow = false;
     chassisGroup.add(sidePod);
+    sidePodMeshes.push(sidePod);
   }
 
   // Rear Engine Block (right-rear kart motor + cooling fins) & Rear Wing
@@ -406,10 +411,14 @@ export function buildMicroKart() {
   }
 
   // Warm flickering fire light under rear exhaust/tires when sparks emit
-  // Controlled by the "Fire Downcast Light" slider in Settings (default 0.12x for subtle realism)
-  const sparkFireLight = new THREE.PointLight(0xff6818, 0.0, 0.045, 0.0);
-  sparkFireLight.position.set(0, 0.0028, -0.009);
-  chassisGroup.add(sparkFireLight);
+  // Disabled on AI opponent instances to preserve mobile/desktop WebGL light budget
+  const sparkFireLight = isOpponent
+    ? { intensity: 0, position: new THREE.Vector3() }
+    : new THREE.PointLight(0xff6818, 0.0, 0.045, 0.0);
+  if (!isOpponent) {
+    sparkFireLight.position.set(0, 0.0028, -0.009);
+    chassisGroup.add(sparkFireLight);
+  }
 
   let fireLightMultiplier = 0.12;
   let fireLightPreviewTimer = 0.0;
@@ -526,30 +535,40 @@ export function buildMicroKart() {
     wheelMeshes.push(wheel);
   }
 
-  // Rear Left & Rear Right Drive Wheels
+  // Rear Left & Rear Right Drive Wheels (contact patch refs tracked for drift smoke!)
+  const rearWheelRefs = { left: null, right: null };
+  const rearLeftContactLocal = new THREE.Vector3(-0.0059, 0.00035, -0.0054);
+  const rearRightContactLocal = new THREE.Vector3(0.0059, 0.00035, -0.0054);
+
   for (const sx of [-0.0059, 0.0059]) {
     const wheel = createWheelMesh(true);
     wheel.position.set(sx, 0.00215, -0.0054);
     chassisGroup.add(wheel);
     wheelMeshes.push(wheel);
+    if (sx < 0) rearWheelRefs.left = wheel;
+    else rearWheelRefs.right = wheel;
   }
 
   // -------------------------------------------------------------------------
-  // 4. MICRO-KART HIGH-INTENSITY 3D LED HEADLIGHT BEAM
+  // 4. MICRO-KART HIGH-INTENSITY 3D LED HEADLIGHT BEAM (Player kart only)
   // -------------------------------------------------------------------------
   const headlightTarget = new THREE.Object3D();
   headlightTarget.position.set(0, -0.008, 0.072);
-  chassisGroup.add(headlightTarget);
-
-  // Elevated 3D SpotLight origin (y = 0.016, decay = 0.0, intensity = 9.5,
-  // distance = 0.22) Using decay = 0.0 prevents d^-1.25 close-range blowout at
-  // millimeter scale while casting a bright warm-white xenon cone across curved
-  // ramps, spirals, curbs, rails, and desk props!
-  const headlight =
-      new THREE.SpotLight(0xfff4dc, 9.5, 0.22, Math.PI * 0.34, 0.78, 0.0);
-  headlight.position.set(0, 0.016, 0.0085);
-  headlight.target = headlightTarget;
-  chassisGroup.add(headlight);
+  let headlight = null;
+  if (!isOpponent) {
+    chassisGroup.add(headlightTarget);
+    headlight = new THREE.SpotLight(
+      initialProfile?.visual?.lightBeamHex ?? 0xfff4dc,
+      9.5,
+      0.22,
+      Math.PI * 0.34,
+      0.78,
+      0.0
+    );
+    headlight.position.set(0, 0.016, 0.0085);
+    headlight.target = headlightTarget;
+    chassisGroup.add(headlight);
+  }
 
   // -------------------------------------------------------------------------
   // 5. REALISTIC GLOWING FIRE SPARKS EMITTER (Zero Lines, Soft Radial Fire Glow!)
@@ -686,14 +705,15 @@ export function buildMicroKart() {
   sparkPoints.name = 'KartDriftSparks';
 
   // -------------------------------------------------------------------------
-  // 5B. REALISTIC TIRE SKID SMOKE (Soft Radial Billowing Friction Vapor)
+  // 5B. REALISTIC DRIFTING TIRE SMOKE (Swirling Billowing Vapor from Rear Wheels)
   // -------------------------------------------------------------------------
-  const skidCount = 240;
+  const skidCount = 320;
   const skidPositions = new Float32Array(skidCount * 3);
   const skidColors = new Float32Array(skidCount * 3);
   const skidLifeAttr = new Float32Array(skidCount); // 1.0 = fresh at contact patch, 0.0 = dissipated
   const skidProgressAttr = new Float32Array(skidCount); // 0.0 = newborn, 1.0 = fully expanded
   const skidSizes = new Float32Array(skidCount);
+  const skidSeeds = new Float32Array(skidCount);
   const skidVelocities = [];
   const skidAges = new Float32Array(skidCount);
   const skidMaxAges = new Float32Array(skidCount);
@@ -702,14 +722,15 @@ export function buildMicroKart() {
     skidPositions[i * 3 + 1] = -10; // off-screen initially
     skidVelocities.push(new THREE.Vector3());
     skidAges[i] = 999;
-    skidMaxAges[i] = 0.44;
+    skidMaxAges[i] = 0.54;
     skidLifeAttr[i] = 0.0;
     skidProgressAttr[i] = 1.0;
-    skidSizes[i] = 1.15 + Math.random() * 0.75;
-    // Translucent misty tire smoke palette (soft grey-white with subtle warm tone)
-    skidColors[i * 3 + 0] = 0.92 + Math.random() * 0.06;
-    skidColors[i * 3 + 1] = 0.93 + Math.random() * 0.05;
-    skidColors[i * 3 + 2] = 0.95 + Math.random() * 0.04;
+    skidSizes[i] = 1.25 + Math.random() * 0.85;
+    skidSeeds[i] = Math.random() * 6.28318;
+    // Translucent misty tire smoke palette (soft warm-lit rubber vapor & light blue-grey tint)
+    skidColors[i * 3 + 0] = 0.90 + Math.random() * 0.08;
+    skidColors[i * 3 + 1] = 0.91 + Math.random() * 0.07;
+    skidColors[i * 3 + 2] = 0.94 + Math.random() * 0.05;
   }
 
   const skidGeo = new THREE.BufferGeometry();
@@ -718,69 +739,127 @@ export function buildMicroKart() {
   skidGeo.setAttribute('aLife', new THREE.BufferAttribute(skidLifeAttr, 1));
   skidGeo.setAttribute('aProgress', new THREE.BufferAttribute(skidProgressAttr, 1));
   skidGeo.setAttribute('aSize', new THREE.BufferAttribute(skidSizes, 1));
+  skidGeo.setAttribute('aSeed', new THREE.BufferAttribute(skidSeeds, 1));
 
   const skidMat = new THREE.ShaderMaterial({
     uniforms: {
       uSkidScale: { value: 0.58 },
+      tSceneDepth: { value: null },
+      uNearClip: { value: 0.0015 },
+      uFarClip: { value: 12.0 },
+      uFocus: { value: 0.12 },
+      uAperture: { value: 0.0 },
+      uMaxBlur: { value: 0.0 },
+      uResolution: { value: new THREE.Vector2(1440, 900) },
     },
     transparent: true,
-    depthTest: true,
+    depthTest: false,
     depthWrite: false,
     blending: THREE.NormalBlending,
     vertexShader: /* glsl */ `
       uniform float uSkidScale;
+      uniform float uFocus;
+      uniform float uAperture;
+      uniform float uMaxBlur;
+      uniform vec2 uResolution;
       attribute vec3 color;
       attribute float aLife;
       attribute float aProgress;
       attribute float aSize;
+      attribute float aSeed;
       varying vec3 vColor;
       varying float vLife;
       varying float vProgress;
+      varying float vSeed;
+      varying float vViewZ;
+      varying float vDofFactor;
 
       void main() {
         vColor = color;
         vLife = aLife;
         vProgress = aProgress;
+        vSeed = aSeed;
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        vViewZ = mvPosition.z;
         gl_Position = projectionMatrix * mvPosition;
 
-        // Billowing dispersion: starts small at tire patch, expands ~3.8x as it billows into the air
-        float expansion = 0.72 + 3.15 * pow(clamp(aProgress, 0.0, 1.0), 0.65);
-        float basePointSize = clamp((7.6 * uSkidScale * aSize * expansion) / max(0.035, -mvPosition.z), 0.0, 56.0);
-        gl_PointSize = aLife > 0.01 ? basePointSize : 0.0;
+        // Billowing dispersion: starts tight at rear rubber contact patch, expands ~4.2x into curling cloud
+        float expansion = 0.78 + 3.45 * pow(clamp(aProgress, 0.0, 1.0), 0.62);
+        float basePointSize = clamp((8.8 * uSkidScale * aSize * expansion) / max(0.035, -mvPosition.z), 0.0, 64.0);
+
+        // Self-depth optical Depth of Field so trailing drift smoke isn't blurred by distant walls
+        float rawFactor = uFocus + mvPosition.z;
+        float deadzone = max(0.075, uFocus * 0.30);
+        float absDiff = max(0.0, abs(rawFactor) - deadzone);
+        float normScale = 1.0 / max(0.22, uFocus * 1.15);
+        float cocUv = clamp(absDiff * (0.42 + 0.16 * normScale) * uAperture, 0.0, uMaxBlur);
+        float cocPx = cocUv * uResolution.y * 0.45;
+        vDofFactor = clamp(cocPx / max(1.0, basePointSize), 0.0, 3.0);
+
+        gl_PointSize = aLife > 0.01 ? clamp(basePointSize + cocPx * 0.6, 0.0, 72.0) : 0.0;
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <common>
+      #include <packing>
+      uniform sampler2D tSceneDepth;
+      uniform float uNearClip;
+      uniform float uFarClip;
+      uniform vec2 uResolution;
       varying vec3 vColor;
       varying float vLife;
       varying float vProgress;
+      varying float vSeed;
+      varying float vViewZ;
+      varying float vDofFactor;
 
       void main() {
         if (vLife <= 0.01) discard;
         vec2 uv = gl_PointCoord - vec2(0.5);
-        float d = length(uv);
+
+        // Rotate sprite coordinates per-particle over its lifetime to mimic turbulent tire-vortex curl
+        float spinAngle = vSeed + vProgress * (1.8 + sin(vSeed) * 1.1);
+        float cs = cos(spinAngle);
+        float sn = sin(spinAngle);
+        vec2 ruv = vec2(uv.x * cs - uv.y * sn, uv.x * sn + uv.y * cs);
+
+        // Multi-lobed turbulent cloud silhouette (asymmetrical billowing wisps rather than flat disc)
+        float angle = atan(ruv.y, ruv.x);
+        float lobeWarp = 0.085 * sin(angle * 3.0 + vSeed * 2.0 + vProgress * 4.5)
+                       + 0.055 * cos(angle * 5.0 - vSeed * 3.1);
+        float d = length(uv) + lobeWarp * smoothstep(0.04, 0.45, length(uv));
         if (d > 0.5) discard;
 
-        // Soft radial Gaussian vapor cloud profile
-        float core = exp(-d * d * 14.0);
-        float vapor = exp(-d * d * 4.2) * smoothstep(0.5, 0.12, d);
-        float density = clamp(core * 0.48 + vapor * 0.76, 0.0, 1.0);
+        // Soft-particle hardware depth occlusion & curb/chassis contact feathering
+        vec2 screenUv = gl_FragCoord.xy / max(vec2(1.0), uResolution);
+        float rawSceneDepth = texture2D(tSceneDepth, screenUv).x;
+        float sceneViewZ = perspectiveDepthToViewZ(rawSceneDepth, uNearClip, uFarClip);
+        float depthFade = smoothstep(-0.0012, 0.0038, vViewZ - sceneViewZ);
+        if (depthFade < 0.015) discard;
 
-        // Gentle bloom at birth, smooth dissipation over lifetime
-        float birthBloom = smoothstep(0.0, 0.12, vProgress);
-        float decayFade = smoothstep(0.0, 0.16, vLife) * pow(vLife, 0.85);
-        float alpha = density * birthBloom * decayFade * 0.46;
+        // Layered billowing smoke cloud profile
+        float swirlTex = 0.86 + 0.14 * sin(ruv.x * 13.0 + vSeed) * cos(ruv.y * 13.0 - vProgress * 5.0);
+        float core = exp(-d * d * mix(13.0, 6.5, clamp(vDofFactor * 0.35, 0.0, 1.0)));
+        float vapor = exp(-d * d * mix(4.2, 2.8, clamp(vDofFactor * 0.35, 0.0, 1.0))) * smoothstep(0.5, 0.10, d);
+        float density = clamp((core * 0.52 + vapor * 0.82) * swirlTex, 0.0, 1.0);
+
+        // Quick emergence from rear tire tread, smooth billowing decay
+        float birthBloom = smoothstep(0.0, 0.09, vProgress);
+        float decayFade = smoothstep(0.0, 0.14, vLife) * pow(vLife, 0.78);
+        float dofFade = 1.0 / (1.0 + vDofFactor * 0.42);
+        float alpha = density * birthBloom * decayFade * depthFade * dofFade * 0.58;
         if (alpha < 0.008) discard;
 
-        // Soft road-smoke highlight at core
-        vec3 smokeColor = mix(vColor * 0.92, vec3(0.99, 0.99, 1.0), core * 0.35);
-        gl_FragColor = vec4(smokeColor, alpha);
+        // Warm lit top highlight & soft rubber-ash vapor undertone
+        vec3 baseSmoke = mix(vColor * 0.84, vec3(0.99, 0.99, 1.0), clamp(core * 0.42 + (0.5 - uv.y) * 0.25, 0.0, 1.0));
+        gl_FragColor = vec4(baseSmoke, alpha);
       }
     `,
   });
 
   const skidPoints = new THREE.Points(skidGeo, skidMat);
   skidPoints.frustumCulled = false;
+  skidPoints.renderOrder = 1;
   skidPoints.name = 'KartTireSkidSmoke';
 
   let nextSparkIdx = 0;
@@ -788,6 +867,7 @@ export function buildMicroKart() {
   let lastWheelUpdateTime = -1;
   let hadActiveSparks = false;
   let hadActiveSkids = false;
+  let prevSteerCmd = 0.0;
   const _worldPos = new THREE.Vector3();
   const _backDir = new THREE.Vector3();
   const _spawnPos = new THREE.Vector3();
@@ -863,101 +943,100 @@ export function buildMicroKart() {
       }
     }
 
-    // 5. Emit & step realistic glowing fire sparks (scaled to 1:150 N-scale rear wheels!)
-    const kScale = kartRoot.scale.x || 0.58;
-    sparkMat.uniforms.uSparkScale.value = kScale;
+    if (!isOpponent) {
+      // 5. Emit & step realistic glowing fire sparks
+      const kScale = kartRoot.scale.x || 0.58;
+      sparkMat.uniforms.uSparkScale.value = kScale;
 
-    const isEmitting =
-      (state.isDrifting || isBoosting || state.curbRumble > 0.2 || Math.abs(state.steerInput || 0) > 0.32) &&
-      Math.abs(state.speed) > 0.03;
-    const emitCount = isEmitting ? 6 : 0;
+      const isEmitting =
+        (state.isDrifting || isBoosting || state.curbRumble > 0.2 || Math.abs(state.steerInput || 0) > 0.32) &&
+        Math.abs(state.speed) > 0.03;
+      const emitCount = isEmitting ? 6 : 0;
 
-    // Flicker warm orange firelight onto the roadbed/desk when sparks are flying,
-    // scaled by the Settings "Fire Downcast Light" slider (fireLightMultiplier, default 0.12x)
-    if (fireLightPreviewTimer > 0) {
-      fireLightPreviewTimer = Math.max(0.0, fireLightPreviewTimer - dt);
-    }
-    const showFireLight = isEmitting || fireLightPreviewTimer > 0;
-    const baseFireIntensity = 0.35 + Math.random() * 0.20;
-    sparkFireLight.intensity = showFireLight
-      ? baseFireIntensity * fireLightMultiplier
-      : THREE.MathUtils.lerp(sparkFireLight.intensity, 0.0, Math.min(1, dt * 12));
-
-    if (emitCount > 0) {
-      kartRoot.getWorldPosition(_worldPos);
-      _backDir.copy(state.tangent).multiplyScalar(-1);
-
-      for (let e = 0; e < emitCount; e++) {
-        const idx = nextSparkIdx % sparkCount;
-        nextSparkIdx++;
-        const sideSign = e % 2 === 0 ? -1 : 1;
-        _spawnPos
-          .copy(_worldPos)
-          .addScaledVector(state.right, sideSign * (0.0044 + Math.random() * 0.0018) * kScale)
-          .addScaledVector(_backDir, (0.0060 + Math.random() * 0.0028) * kScale)
-          .addScaledVector(state.normal, (0.0009 + Math.random() * 0.0009) * kScale);
-
-        sparkPositions[idx * 3 + 0] = _spawnPos.x;
-        sparkPositions[idx * 3 + 1] = _spawnPos.y;
-        sparkPositions[idx * 3 + 2] = _spawnPos.z;
-
-        const vScale = 0.65 + 0.35 * kScale;
-        sparkVelocities[idx]
-          .copy(_backDir)
-          .multiplyScalar((0.12 + Math.random() * 0.22) * vScale)
-          .addScaledVector(state.normal, (0.045 + Math.random() * 0.11) * vScale)
-          .addScaledVector(state.right, (Math.random() - 0.5) * 0.12 * vScale);
-
-        sparkAges[idx] = 0.0;
-        sparkMaxAges[idx] = 0.20 + Math.random() * 0.18;
-        sparkLifeAttr[idx] = 1.0;
-        sparkSizes[idx] = 0.65 + Math.random() * 1.15;
-
-        // Warm Fire Spark Palette: incandescent gold-orange (#ffaa22) to fiery amber-red (#ff4e08)
-        sparkColors[idx * 3 + 0] = 1.0;
-        sparkColors[idx * 3 + 1] = 0.36 + Math.random() * 0.46;
-        sparkColors[idx * 3 + 2] = 0.04 + Math.random() * 0.14;
+      if (fireLightPreviewTimer > 0) {
+        fireLightPreviewTimer = Math.max(0.0, fireLightPreviewTimer - dt);
       }
-    }
+      const showFireLight = isEmitting || fireLightPreviewTimer > 0;
+      const baseFireIntensity = 0.35 + Math.random() * 0.20;
+      sparkFireLight.intensity = showFireLight
+        ? baseFireIntensity * fireLightMultiplier
+        : THREE.MathUtils.lerp(sparkFireLight.intensity, 0.0, Math.min(1, dt * 12));
 
-    let activeSparksNow = false;
-    if (emitCount > 0 || hadActiveSparks) {
-      for (let i = 0; i < sparkCount; i++) {
-        const maxAge = sparkMaxAges[i] || 0.28;
-        if (sparkAges[i] < maxAge) {
-          activeSparksNow = true;
-          sparkAges[i] += dt;
-          sparkLifeAttr[i] = Math.max(0.0, 1.0 - sparkAges[i] / maxAge);
+      if (emitCount > 0) {
+        kartRoot.getWorldPosition(_worldPos);
+        _backDir.copy(state.tangent).multiplyScalar(-1);
 
-          sparkPositions[i * 3 + 0] += sparkVelocities[i].x * dt;
-          sparkPositions[i * 3 + 1] += sparkVelocities[i].y * dt;
-          sparkPositions[i * 3 + 2] += sparkVelocities[i].z * dt;
-          // Gentle air drag + micro-gravity + subtle turbulence flutter
-          sparkVelocities[i].multiplyScalar(Math.max(0.88, 1.0 - 2.4 * dt));
-          sparkVelocities[i].y -= 0.36 * dt;
-        } else {
-          sparkLifeAttr[i] = 0.0;
-          sparkPositions[i * 3 + 1] = -10.0;
+        for (let e = 0; e < emitCount; e++) {
+          const idx = nextSparkIdx % sparkCount;
+          nextSparkIdx++;
+          const sideSign = e % 2 === 0 ? -1 : 1;
+          _spawnPos
+            .copy(_worldPos)
+            .addScaledVector(state.right, sideSign * (0.0044 + Math.random() * 0.0018) * kScale)
+            .addScaledVector(_backDir, (0.0060 + Math.random() * 0.0028) * kScale)
+            .addScaledVector(state.normal, (0.0009 + Math.random() * 0.0009) * kScale);
+
+          sparkPositions[idx * 3 + 0] = _spawnPos.x;
+          sparkPositions[idx * 3 + 1] = _spawnPos.y;
+          sparkPositions[idx * 3 + 2] = _spawnPos.z;
+
+          const vScale = 0.65 + 0.35 * kScale;
+          sparkVelocities[idx]
+            .copy(_backDir)
+            .multiplyScalar((0.12 + Math.random() * 0.22) * vScale)
+            .addScaledVector(state.normal, (0.045 + Math.random() * 0.11) * vScale)
+            .addScaledVector(state.right, (Math.random() - 0.5) * 0.12 * vScale);
+
+          sparkAges[idx] = 0.0;
+          sparkMaxAges[idx] = 0.20 + Math.random() * 0.18;
+          sparkLifeAttr[idx] = 1.0;
+          sparkSizes[idx] = 0.65 + Math.random() * 1.15;
+
+          sparkColors[idx * 3 + 0] = 1.0;
+          sparkColors[idx * 3 + 1] = 0.36 + Math.random() * 0.46;
+          sparkColors[idx * 3 + 2] = 0.04 + Math.random() * 0.14;
         }
       }
-      sparkGeo.attributes.position.needsUpdate = true;
-      sparkGeo.attributes.color.needsUpdate = true;
-      sparkGeo.attributes.aLife.needsUpdate = true;
-      hadActiveSparks = activeSparksNow;
-    }
 
-    // 6. Emit & step realistic tire skid smoke from rear wheels (sharp turns or heavy brake!)
-    skidMat.uniforms.uSkidScale.value = kScale;
+      let activeSparksNow = false;
+      if (emitCount > 0 || hadActiveSparks) {
+        for (let i = 0; i < sparkCount; i++) {
+          const maxAge = sparkMaxAges[i] || 0.28;
+          if (sparkAges[i] < maxAge) {
+            activeSparksNow = true;
+            sparkAges[i] += dt;
+            sparkLifeAttr[i] = Math.max(0.0, 1.0 - sparkAges[i] / maxAge);
+
+            sparkPositions[i * 3 + 0] += sparkVelocities[i].x * dt;
+            sparkPositions[i * 3 + 1] += sparkVelocities[i].y * dt;
+            sparkPositions[i * 3 + 2] += sparkVelocities[i].z * dt;
+            sparkVelocities[i].multiplyScalar(Math.max(0.88, 1.0 - 2.4 * dt));
+            sparkVelocities[i].y -= 0.36 * dt;
+          } else {
+            sparkLifeAttr[i] = 0.0;
+            sparkPositions[i * 3 + 1] = -10.0;
+          }
+        }
+        sparkGeo.attributes.position.needsUpdate = true;
+        sparkGeo.attributes.color.needsUpdate = true;
+        sparkGeo.attributes.aLife.needsUpdate = true;
+        hadActiveSparks = activeSparksNow;
+      }
+
+      // 6. Emit & step realistic surface-tinted drifting tire smoke
+      skidMat.uniforms.uSkidScale.value = kScale;
 
     const speedMag = Math.abs(state.speed || 0.0);
-    const steerMag = Math.abs(
-      state.steerInput !== undefined ? state.steerInput : (state.turnRight || 0.0)
-    );
+    const steerCmd =
+      state.steerInput !== undefined ? state.steerInput : (state.turnRight || 0.0);
+    const steerMag = Math.max(Math.abs(steerCmd), Math.abs(state.turnRight || 0.0) * 0.9);
     const steerAngleMag = Math.abs(steerAngle || 0.0);
+    const steerSnapDelta = Math.abs(steerCmd - prevSteerCmd);
+    prevSteerCmd = steerCmd;
 
-    // Sharp turn detection: high steering input or front wheel steer angle or active drift slip
+    // Sharp turn detection: high steering input, sharp wheel angle, sudden snap-turn, or active corner drift
     const isSharpTurn =
-      (steerMag > 0.30 || steerAngleMag > 0.16 || state.isDrifting) &&
+      (steerMag > 0.25 || steerAngleMag > 0.14 || state.isDrifting || (steerSnapDelta > 0.30 && steerMag > 0.18)) &&
       speedMag > 0.025;
 
     // Heavy brake detection: active brake flag, negative throttle while moving forward, or hard deceleration
@@ -979,21 +1058,22 @@ export function buildMicroKart() {
     }
 
     if (isSharpTurn) {
-      // Sharp cornering: outside rear tire bears heavier centrifugal load and scrubs more vigorously
+      // Sharp cornering & drifting: outside rear tire carries high lateral slip load, inside rear tire emits secondary trail
+      const speedLoad = Math.min(1.0, speedMag / 0.12);
       const turnIntensity = Math.min(
         1.0,
-        Math.max(steerMag, steerAngleMag / 0.45, state.isDrifting ? 0.85 : 0.0)
+        Math.max(steerMag, steerAngleMag / 0.45, state.isDrifting ? 0.88 : 0.0) * (0.45 + 0.55 * speedLoad)
       );
-      const outsidePuffs = Math.floor(2 + turnIntensity * 3); // 2 to 5 puffs
+      const snapBonus = steerSnapDelta > 0.30 ? 2 : 0;
+      const outsidePuffs = Math.floor(2 + turnIntensity * 4) + snapBonus; // 2 to 8 puffs
       const insidePuffs =
-        state.isDrifting || steerMag > 0.55
-          ? Math.floor(1 + turnIntensity * 2)
+        state.isDrifting || steerMag > 0.42
+          ? Math.floor(1 + turnIntensity * 2.5)
           : 0;
 
-      // Turning Left: outside wheel is Right (sx = +0.0059, sign = +1)
-      // Turning Right: outside wheel is Left (sx = -0.0059, sign = -1)
+      // Turning Left: outside wheel is Right (+X), Turning Right: outside wheel is Left (-X)
       const isTurnLeft =
-        (state.steerInput !== undefined && state.steerInput < -0.05) ||
+        steerCmd < -0.05 ||
         steerAngle > 0.05 ||
         (state.driftDir !== undefined && state.driftDir < 0);
 
@@ -1008,28 +1088,22 @@ export function buildMicroKart() {
 
     const totalSkidToEmit = emitLeftCount + emitRightCount;
     if (totalSkidToEmit > 0) {
-      kartRoot.getWorldPosition(_worldPos);
+      // Ensure chassis world matrix reflects current drift yaw & suspension roll before converting rear contact points
+      kartRoot.updateMatrixWorld(true);
       _backDir.copy(state.tangent).multiplyScalar(-1);
 
-      // Helper to spawn a smoke puff at rear wheel contact patch (sx = ±0.0059, sy = 0.0003, sz = -0.0054)
-      const spawnPuff = (sideSign) => {
+      // Helper to spawn a drifting smoke puff directly from the drifted rear tire contact patch
+      const spawnPuff = (sideSign, isLoadedOutside) => {
         const idx = nextSkidIdx % skidCount;
         nextSkidIdx++;
 
-        _spawnPos
-          .copy(_worldPos)
-          .addScaledVector(
-            state.right,
-            (sideSign * 0.0059 + (Math.random() - 0.5) * 0.0008) * kScale
-          )
-          .addScaledVector(
-            _backDir,
-            (0.0054 + (Math.random() - 0.5) * 0.0010) * kScale
-          )
-          .addScaledVector(
-            state.normal,
-            (0.00035 + Math.random() * 0.0004) * kScale
-          );
+        const contactLocal = sideSign < 0 ? rearLeftContactLocal : rearRightContactLocal;
+        _spawnPos.set(
+          contactLocal.x + (Math.random() - 0.5) * 0.0009,
+          contactLocal.y + Math.random() * 0.0004,
+          contactLocal.z + (Math.random() - 0.5) * 0.0011
+        );
+        chassisGroup.localToWorld(_spawnPos);
 
         skidPositions[idx * 3 + 0] = _spawnPos.x;
         skidPositions[idx * 3 + 1] = _spawnPos.y;
@@ -1037,40 +1111,50 @@ export function buildMicroKart() {
 
         const vScale = 0.70 + 0.30 * kScale;
         const backVel =
-          Math.min(0.045, speedMag * 0.32) + 0.008 + Math.random() * 0.014;
-        const upVel = 0.008 + Math.random() * 0.016;
-        const scrubVel = sideSign * 0.004 + (Math.random() - 0.5) * 0.008;
+          Math.min(0.052, speedMag * 0.34) + 0.010 + Math.random() * 0.016;
+        const upVel = 0.011 + Math.random() * 0.019;
+        // Outward lateral tire-slip kick opposite the steering turn direction
+        const driftSlipPush =
+          (state.driftDir || Math.sign(steerCmd) || sideSign) * -0.006 +
+          sideSign * 0.005 +
+          (Math.random() - 0.5) * 0.010;
 
         skidVelocities[idx]
           .copy(_backDir)
           .multiplyScalar(backVel * vScale)
           .addScaledVector(state.normal, upVel * vScale)
-          .addScaledVector(state.right, scrubVel * vScale);
+          .addScaledVector(state.right, driftSlipPush * vScale);
 
         skidAges[idx] = 0.0;
-        skidMaxAges[idx] = 0.36 + Math.random() * 0.16;
+        skidMaxAges[idx] = (isLoadedOutside ? 0.44 : 0.36) + Math.random() * 0.18;
         skidLifeAttr[idx] = 1.0;
         skidProgressAttr[idx] = 0.0;
-        skidSizes[idx] = 1.1 + Math.random() * 0.75;
+        skidSizes[idx] = (isLoadedOutside ? 1.35 : 1.05) + Math.random() * 0.85;
+        skidSeeds[idx] = Math.random() * 6.28318;
 
-        const dustTint = Math.random() * 0.07;
-        skidColors[idx * 3 + 0] = 0.92 + dustTint;
-        skidColors[idx * 3 + 1] = 0.92 + dustTint * 0.85;
-        skidColors[idx * 3 + 2] = 0.95;
+        const surfHex = state.surfaceParticleColor ?? 0xe6e8ee;
+        const sr = ((surfHex >> 16) & 0xff) / 255;
+        const sg = ((surfHex >> 8) & 0xff) / 255;
+        const sb = (surfHex & 0xff) / 255;
+        const dustTint = Math.random() * 0.08;
+        skidColors[idx * 3 + 0] = THREE.MathUtils.clamp(sr * 0.5 + 0.46 + dustTint, 0, 1);
+        skidColors[idx * 3 + 1] = THREE.MathUtils.clamp(sg * 0.5 + 0.46 + dustTint * 0.9, 0, 1);
+        skidColors[idx * 3 + 2] = THREE.MathUtils.clamp(sb * 0.5 + 0.46 + dustTint * 0.5, 0, 1);
       };
 
+      const leftDominant = emitLeftCount >= emitRightCount;
       for (let e = 0; e < emitLeftCount; e++) {
-        spawnPuff(-1);
+        spawnPuff(-1, leftDominant);
       }
       for (let e = 0; e < emitRightCount; e++) {
-        spawnPuff(1);
+        spawnPuff(1, !leftDominant);
       }
     }
 
     let activeSkidsNow = false;
     if (totalSkidToEmit > 0 || hadActiveSkids) {
       for (let i = 0; i < skidCount; i++) {
-        const maxAge = skidMaxAges[i] || 0.42;
+        const maxAge = skidMaxAges[i] || 0.48;
         if (skidAges[i] < maxAge) {
           activeSkidsNow = true;
           skidAges[i] += dt;
@@ -1082,8 +1166,9 @@ export function buildMicroKart() {
           skidPositions[i * 3 + 1] += skidVelocities[i].y * dt;
           skidPositions[i * 3 + 2] += skidVelocities[i].z * dt;
 
-          skidVelocities[i].multiplyScalar(Math.max(0.80, 1.0 - 4.2 * dt));
-          skidVelocities[i].addScaledVector(state.normal, 0.006 * dt);
+          // Air drag + subtle rising thermal plume buoyancy
+          skidVelocities[i].multiplyScalar(Math.max(0.78, 1.0 - 4.4 * dt));
+          skidVelocities[i].addScaledVector(state.normal, 0.011 * dt);
         } else {
           skidLifeAttr[i] = 0.0;
           skidProgressAttr[i] = 1.0;
@@ -1091,17 +1176,27 @@ export function buildMicroKart() {
         }
       }
       skidGeo.attributes.position.needsUpdate = true;
+      skidGeo.attributes.color.needsUpdate = true;
       skidGeo.attributes.aLife.needsUpdate = true;
       skidGeo.attributes.aProgress.needsUpdate = true;
+      skidGeo.attributes.aSize.needsUpdate = true;
+      skidGeo.attributes.aSeed.needsUpdate = true;
       hadActiveSkids = activeSkidsNow;
     }
+    } // end !isOpponent
   }
+
+  // Group holding customizable Garage attachments (bumpers, roll cage, lights, decals)
+  const customKitGroup = new THREE.Group();
+  customKitGroup.name = 'GarageCustomKit';
+  chassisGroup.add(customKitGroup);
 
   // Group holding the procedural meshes so they can be hidden cleanly when kart_1to87.glb attaches
   const proceduralParts = [
     floorPan,
     noseCone,
     numberPlate,
+    ...sidePodMeshes,
     engineBlock,
     rearWing,
     seat,
@@ -1115,17 +1210,168 @@ export function buildMicroKart() {
 
   let attachedGlbScene = null;
   let cockpitRoadOnly = false;
+  let activeProfileState = initialProfile;
+
+  function rebuildCustomKit(visual) {
+    while (customKitGroup.children.length > 0) {
+      const ch = customKitGroup.children.pop();
+      ch.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) o.material.dispose();
+      });
+    }
+
+    const bumperMat = new THREE.MeshStandardMaterial({
+      color: visual.bumperHex ?? 0x9aa4b2,
+      roughness: 0.35,
+      metalness: 0.65,
+    });
+    const cageMat = new THREE.MeshStandardMaterial({
+      color: visual.cageHex ?? 0x252b34,
+      roughness: 0.38,
+      metalness: 0.55,
+    });
+
+    if (visual.bumperStyle === 'bash') {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.0118, 0.0022, 0.0022), bumperMat);
+      bar.position.set(0, 0.0022, 0.0094);
+      customKitGroup.add(bar);
+    } else if (visual.bumperStyle === 'splitter') {
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(0.0114, 0.0008, 0.0032), bumperMat);
+      lip.position.set(0, 0.0012, 0.0092);
+      customKitGroup.add(lip);
+    } else {
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.00042, 0.00042, 0.0108, 10), bumperMat);
+      tube.rotation.z = Math.PI / 2;
+      tube.position.set(0, 0.002, 0.0092);
+      customKitGroup.add(tube);
+    }
+
+    if (visual.cageStyle === 'full') {
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(0.0044, 0.00045, 8, 16, Math.PI), cageMat);
+      arch.position.set(0, 0.0056, -0.0012);
+      customKitGroup.add(arch);
+      for (const sx of [-0.0036, 0.0036]) {
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.00038, 0.00038, 0.0068, 8), cageMat);
+        strut.rotation.x = 0.65;
+        strut.position.set(sx, 0.0068, 0.0022);
+        customKitGroup.add(strut);
+      }
+    } else if (visual.cageStyle === 'wing') {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.0124, 0.0008, 0.0032), cageMat);
+      wing.position.set(0, 0.0086, -0.0076);
+      wing.rotation.x = -0.2;
+      customKitGroup.add(wing);
+    } else {
+      const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.0039, 0.0004, 8, 14, Math.PI), cageMat);
+      hoop.position.set(0, 0.0056, -0.0022);
+      customKitGroup.add(hoop);
+    }
+
+    const glowMat = new THREE.MeshBasicMaterial({ color: visual.lightBeamHex ?? 0xffebc2 });
+    if (visual.lightBarStyle === 'roof_led') {
+      const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.0064, 0.001, 0.0012), glowMat);
+      ledBar.position.set(0, 0.0098, -0.0008);
+      customKitGroup.add(ledBar);
+    } else if (visual.lightBarStyle === 'rally_pods') {
+      for (const sx of [-0.0022, 0.0022]) {
+        const pod = new THREE.Mesh(new THREE.SphereGeometry(0.00095, 10, 8), glowMat);
+        pod.position.set(sx, 0.0038, 0.0084);
+        customKitGroup.add(pod);
+      }
+    } else {
+      for (const sx of [-0.0028, 0.0028]) {
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.0014, 0.0009, 0.0006), glowMat);
+        lamp.position.set(sx, 0.0028, 0.0090);
+        customKitGroup.add(lamp);
+      }
+    }
+
+    const decalMat = new THREE.MeshStandardMaterial({
+      color: visual.decalHex ?? 0xffffff,
+      roughness: 0.25,
+      metalness: 0.15,
+    });
+    if (visual.decalPattern === 'stripes') {
+      for (const sx of [-0.0014, 0.0014]) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.0009, 0.0003, 0.0052), decalMat);
+        stripe.position.set(sx, 0.00345, 0.0064);
+        stripe.rotation.x = 0.22;
+        customKitGroup.add(stripe);
+      }
+    } else if (visual.decalPattern === 'bolt') {
+      const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.0036, 0.00035, 0.0012), decalMat);
+      bolt.position.set(0, 0.0035, 0.0065);
+      bolt.rotation.y = 0.42;
+      bolt.rotation.x = 0.22;
+      customKitGroup.add(bolt);
+    }
+  }
+
+  function applyVehicleProfile(profile) {
+    if (!profile || !profile.visual) return;
+    activeProfileState = profile;
+    const v = profile.visual;
+
+    redFairingMat.color.setHex(v.primaryHex ?? 0xff6a1a);
+    redFairingMat.roughness = v.roughness ?? 0.28;
+    redFairingMat.metalness = v.metallic ?? 0.28;
+    carbonMat.color.setHex(v.secondaryHex ?? 0x1e2530);
+    goldRimMat.color.setHex(v.rimHex ?? 0xd0d7e2);
+    tireRubberMat.color.setHex(v.tireHex ?? 0x1c1e22);
+    whiteStripeMat.color.setHex(v.decalHex ?? 0xffffff);
+
+    if (headlight) {
+      headlight.color.setHex(v.lightBeamHex ?? 0xfff4dc);
+    }
+
+    const cs = v.chassisScale || [1, 1, 1];
+    chassisGroup.scale.set(cs[0], cs[1], cs[2]);
+
+    const wr = v.wheelRadiusMult || 1.0;
+    const ww = v.wheelWidthMult || 1.0;
+    for (const w of wheelMeshes) {
+      if (w && !w.name?.startsWith('Wheel_')) {
+        w.scale.set(ww, wr, wr);
+      }
+    }
+
+    rebuildCustomKit(v);
+    setCockpitRoadOnly(cockpitRoadOnly);
+  }
+
+  if (initialProfile) {
+    applyVehicleProfile(initialProfile);
+  } else {
+    rebuildCustomKit({
+      bumperStyle: 'tubular',
+      bumperHex: 0x9aa4b2,
+      cageStyle: 'hoop',
+      cageHex: 0x252b34,
+      lightBeamHex: 0xffebc2,
+      lightBarStyle: 'single',
+      decalPattern: 'number',
+      decalHex: 0xffffff,
+    });
+  }
 
   function setCockpitRoadOnly(isRoadOnly) {
     cockpitRoadOnly = Boolean(isRoadOnly);
     kartShadowQuad.visible = !cockpitRoadOnly;
+    const useProcedural =
+      !attachedGlbScene ||
+      (activeProfileState &&
+        (activeProfileState.id !== 'beach_buggy' ||
+          activeProfileState.loadout?.wheels !== 'all_terrain' ||
+          activeProfileState.loadout?.paint !== 'sunburst_orange'));
+
     if (attachedGlbScene) {
-      attachedGlbScene.visible = !cockpitRoadOnly;
-    } else {
-      for (const part of proceduralParts) {
-        if (part) part.visible = !cockpitRoadOnly;
-      }
+      attachedGlbScene.visible = !cockpitRoadOnly && !useProcedural;
     }
+    for (const part of proceduralParts) {
+      if (part) part.visible = !cockpitRoadOnly && useProcedural;
+    }
+    customKitGroup.visible = !cockpitRoadOnly;
     for (const plane of tailLightGlowPlanes) {
       if (plane) plane.visible = !cockpitRoadOnly;
     }
@@ -1133,26 +1379,10 @@ export function buildMicroKart() {
 
   function attachGlbKart(glbScene) {
     attachedGlbScene = glbScene;
-    // Ensure zero extra rotation on glbScene so +Z nose (Z_three = +0.0090) faces straight down +tangent
     glbScene.position.set(0, 0, 0);
     glbScene.rotation.set(0, 0, 0);
-    glbScene.visible = !cockpitRoadOnly;
     kartShadowQuad.visible = !cockpitRoadOnly;
-
-    // Hide procedural body/wheels while keeping headlights, tail-light glow halo planes, and turbo flame cones
-    for (const part of proceduralParts) {
-      if (part) part.visible = false;
-    }
-    chassisGroup.traverse((c) => {
-      if (
-        c.isMesh &&
-        !flameCones.includes(c) &&
-        !flameCones.includes(c.parent) &&
-        !tailLightGlowPlanes.includes(c)
-      ) {
-        c.visible = false;
-      }
-    });
+    setCockpitRoadOnly(cockpitRoadOnly);
 
     function attachKartReadabilityRimShader(mat, cacheKey, minFloorStrength, topFillStrength, rimStrength) {
       mat.customProgramCacheKey = () => cacheKey;
@@ -1305,6 +1535,11 @@ export function buildMicroKart() {
         glbAllWheels.push(child);
       } else if (child.name === 'Wheel_RL' || child.name === 'Wheel_RR') {
         glbAllWheels.push(child);
+        // Sync rear wheel contact patch offsets to actual GLB rear tire positions when offset from origin
+        if (Math.abs(child.position.x) > 0.001) {
+          const targetContact = child.name === 'Wheel_RL' ? rearLeftContactLocal : rearRightContactLocal;
+          targetContact.set(child.position.x, 0.00035, child.position.z);
+        }
       }
     });
 
@@ -1319,6 +1554,7 @@ export function buildMicroKart() {
   }
 
   return {
+    group: kartRoot,
     kartRoot,
     chassisGroup,
     sparkPoints,
@@ -1326,7 +1562,9 @@ export function buildMicroKart() {
     sparkFireLight,
     setFireLightMultiplier,
     setCockpitRoadOnly,
+    applyVehicleProfile,
     updateWheels,
+    update: (st, dt) => updateKartVisuals(dt, st),
     updateKartVisuals,
     attachGlbKart,
   };

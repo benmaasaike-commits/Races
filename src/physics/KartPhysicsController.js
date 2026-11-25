@@ -1,39 +1,46 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
+import { getSurfacePhysics, normalizeSurfaceId } from './SurfacePhysics.js';
+import { buildVehicleProfile } from './VehicleProfiles.js';
+import { CheckpointTracker } from '../levels/CheckpointManager.js';
+
+let rapierReadyPromise = null;
+function ensureRapierInit() {
+  if (!rapierReadyPromise) {
+    rapierReadyPromise = RAPIER.init();
+  }
+  return rapierReadyPromise;
+}
 
 /**
- * Initializes the @dimforge/rapier3d-compat 3D Physics World with colliders for the
- * oak desk, 8 monuments, and 720-sample coaster trimesh, paired with a 60FPS
- * Spline-Assisted Banked Coaster Surface & Raycast Vehicle Controller.
+ * Initializes the @dimforge/rapier3d-compat 3D Physics World + 60FPS Spline-Assisted
+ * Household Stunt Kart Physics Controller with:
+ * - All 11 surfaces (SurfacePhysics)
+ * - Vehicle archetypes + Garage tuning (VehicleProfiles)
+ * - Boost meter, boost pads, and manual boost input
+ * - Airborne stunt flips/rolls/spins, landing quality, near-miss & combo multiplier
+ * - Ordered checkpoints, wrong-way/stuck detection, checkpoint recovery
+ * - Alternate shortcut branches
+ * - Clean pause & listener disposal for multi-level switching
  */
-export async function createKartPhysicsController(splineData, manifest, roadGeo) {
-  await RAPIER.init();
+export async function createKartPhysicsController(splineData, manifest, roadGeo, options = {}) {
+  await ensureRapierInit();
 
   const gravity = { x: 0.0, y: -9.81, z: 0.0 };
   const world = new RAPIER.World(gravity);
 
-  // 1. Static world floor. Indoor levels can provide their own bounds while
-  // the original desk defaults remain unchanged.
   const worldBounds = manifest?.world_bounds_m || {
-    width: 1.10,
-    depth: 0.60,
+    width: 1.1,
+    depth: 0.6,
     floor_y: 0.0,
   };
-  const floorHalfW = Math.max(0.05, Number(worldBounds.width || 1.10) * 0.5);
-  const floorHalfD = Math.max(0.05, Number(worldBounds.depth || 0.60) * 0.5);
+  const floorHalfW = Math.max(0.05, Number(worldBounds.width || 1.1) * 0.5);
+  const floorHalfD = Math.max(0.05, Number(worldBounds.depth || 0.6) * 0.5);
   const floorY = Number(worldBounds.floor_y || 0.0);
-  const floorBodyDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(
-    0.0,
-    floorY - 0.0125,
-    0.0
-  );
+  const floorBodyDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(0.0, floorY - 0.0125, 0.0);
   const floorBody = world.createRigidBody(floorBodyDesc);
-  world.createCollider(
-    RAPIER.ColliderDesc.cuboid(floorHalfW, 0.0125, floorHalfD),
-    floorBody
-  );
+  world.createCollider(RAPIER.ColliderDesc.cuboid(floorHalfW, 0.0125, floorHalfD), floorBody);
 
-  // 2. Static Colliders for the Desk Monuments
   if (manifest && Array.isArray(manifest.desk_objects)) {
     for (const obj of manifest.desk_objects) {
       if (obj.id === 'oak_desk_tabletop') continue;
@@ -43,20 +50,12 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
         obj.panel_dimensions_wdh ||
         obj.head_dimensions_wdh ||
         obj.mat_dimensions_wdh || [0.06, 0.06, 0.06];
-      const bDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(
-        c[0],
-        c[1] + d[2] * 0.5,
-        c[2]
-      );
+      const bDesc = RAPIER.RigidBodyDesc.fixed().setTranslation(c[0], c[1] + d[2] * 0.5, c[2]);
       const body = world.createRigidBody(bDesc);
-      world.createCollider(
-        RAPIER.ColliderDesc.cuboid(d[0] * 0.5, d[2] * 0.5, d[1] * 0.5),
-        body
-      );
+      world.createCollider(RAPIER.ColliderDesc.cuboid(d[0] * 0.5, d[2] * 0.5, d[1] * 0.5), body);
     }
   }
 
-  // 3. Coaster Roadbed Trimesh Collider inside Rapier World
   if (roadGeo && roadGeo.attributes.position && roadGeo.index) {
     const verts = new Float32Array(roadGeo.attributes.position.array);
     const indices = new Uint32Array(roadGeo.index.array);
@@ -64,30 +63,22 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     world.createCollider(RAPIER.ColliderDesc.trimesh(verts, indices), trackBody);
   }
 
-  // 4. Kinematic Position-Based RigidBody for the 1:87 Micro-Kart (18mm x 12mm x 8mm)
-  const kartBodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(
-    0.0,
-    0.036,
-    0.255
-  );
+  const kartBodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0.0, 0.036, 0.255);
   const kartBody = world.createRigidBody(kartBodyDesc);
-  world.createCollider(
-    RAPIER.ColliderDesc.cuboid(0.006, 0.004, 0.009).setRestitution(0.4),
-    kartBody
-  );
+  world.createCollider(RAPIER.ColliderDesc.cuboid(0.006, 0.004, 0.009).setRestitution(0.4), kartBody);
 
   // -------------------------------------------------------------------------
-  // PRECOMPUTE PERIODIC SPLINE TABLE & SECTOR START ARC-LENGTHS
+  // PERIODIC SPLINE TABLE & SECTOR START ARC-LENGTHS
   // -------------------------------------------------------------------------
   const samples = splineData.samples;
   const N = samples.length;
   const totalLength = splineData.total_length_m || 3.8371;
+  const levelDef = options.levelDef || null;
+  const maxLaps = levelDef?.laps || 3;
+  const trackHalfWidth = (manifest?.scale_system?.track_width_m || 0.022) * 0.5;
+  const baseCurbInner = Math.max(0.0068, trackHalfWidth - 0.0032);
+  const baseRailLimit = Math.max(0.0080, trackHalfWidth - 0.0020);
 
-  // C2 Position & Orientation Frame Smoothing:
-  // track_spline.json has 18-sample Catmull-Rom knot boundaries in Sector 2 (Cat Helix) and Sector 4 (Lamp Corkscrew)
-  // where adjacent tangents jump by up to 8.3°–10.1° across a single 3.1mm segment.
-  // A 2-pass [0.2, 0.6, 0.2] position filter + 4-pass circular [1, 2, 3, 2, 1]/9 frame filter removes knot kinks
-  // so position and tangent are 100% C2-consistent.
   const smoothPositions = samples.map((s) => new THREE.Vector3().fromArray(s.position));
   for (let pass = 0; pass < 2; pass++) {
     const nextP = smoothPositions.map((v) => v.clone());
@@ -95,15 +86,9 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
       const pPrev = smoothPositions[(i - 1 + N) % N];
       const pCurr = smoothPositions[i];
       const pNext = smoothPositions[(i + 1) % N];
-      nextP[i]
-        .copy(pCurr)
-        .multiplyScalar(0.6)
-        .addScaledVector(pPrev, 0.2)
-        .addScaledVector(pNext, 0.2);
+      nextP[i].copy(pCurr).multiplyScalar(0.6).addScaledVector(pPrev, 0.2).addScaledVector(pNext, 0.2);
     }
-    for (let i = 0; i < N; i++) {
-      smoothPositions[i].copy(nextP[i]);
-    }
+    for (let i = 0; i < N; i++) smoothPositions[i].copy(nextP[i]);
   }
 
   const smoothTangents = samples.map((s) => new THREE.Vector3().fromArray(s.tangent).normalize());
@@ -133,14 +118,12 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     }
     for (let i = 0; i < N; i++) {
       smoothTangents[i].copy(nextT[i]);
-      // Re-orthonormalize right = tangent x normal, normal = right x tangent
       smoothRights[i].crossVectors(smoothTangents[i], nextN[i]).normalize();
       smoothNormals[i].crossVectors(smoothRights[i], smoothTangents[i]).normalize();
       smoothBanks[i] = nextB[i];
     }
   }
 
-  // Precompute continuous per-sample signed horizontal curvature (smoothed across knots so Autopilot never chatters at 45Hz)
   const rawCurvatures = new Float32Array(N);
   const smoothCurvatures = new Float32Array(N);
   const _tmpDiff = new THREE.Vector3();
@@ -159,24 +142,17 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     smoothCurvatures[i] = cSum / 9.0;
   }
 
-  // Anchor the main Start/Finish Line to sample 646 (X = +0.0183m, Z = 0.255m,
-  // where the F1 5-light countdown gantry and 645..646 black-and-white
-  // checkered road stripes are located)
-  let startFinishIdx = Math.min(646, N - 1);
+  let startFinishIdx = splineData.start_finish_idx !== undefined ? Math.min(splineData.start_finish_idx, N - 1) : Math.min(646, N - 1);
   let minFinishDist = Infinity;
   const sectorStartArcs = {};
 
-  // Indoor levels can specify their own start/finish world coordinate.
   const requestedStart = manifest?.start_finish_xyz;
   if (Array.isArray(requestedStart) && requestedStart.length >= 3) {
     const [rx, ry, rz] = requestedStart;
     let bestStartDist = Infinity;
     for (let i = 0; i < N; i++) {
       const p = samples[i].position;
-      const d2 =
-        (p[0] - rx) * (p[0] - rx) +
-        (p[1] - ry) * (p[1] - ry) +
-        (p[2] - rz) * (p[2] - rz);
+      const d2 = (p[0] - rx) ** 2 + (p[1] - ry) ** 2 + (p[2] - rz) ** 2;
       if (d2 < bestStartDist) {
         bestStartDist = d2;
         startFinishIdx = i;
@@ -201,19 +177,21 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
   }
 
   const startFinishArc = samples[startFinishIdx].arc_length_m;
-  // Position the kart on the starting grid right behind the black-and-white
-  // checkered stripes (645..646, entry edge at startFinishArc - 0.0095m) so the
-  // car starts close to the stripes while keeping the overhead F1 5-light
-  // countdown gantry in clear view.
   sectorStartArcs[6] = (startFinishArc - 0.025 + totalLength) % totalLength;
 
-  // Pre-allocated scratch vectors/matrices to avoid GC allocations on every physics step
-  const _p1 = new THREE.Vector3();
+  const checkpointTracker = new CheckpointTracker({
+    totalLength,
+    startFinishArc,
+    checkpointsLapP: levelDef?.checkpointsLapP || [0.18, 0.36, 0.56, 0.76, 0.92],
+  });
+
+  // Pre-allocated scratch objects
   const _left = new THREE.Vector3();
-  const _tangentDelta = new THREE.Vector3();
   const _rotMat = new THREE.Matrix4();
   const _baseQuat = new THREE.Quaternion();
   const _yawQuat = new THREE.Quaternion();
+  const _trickEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const _trickQuat = new THREE.Quaternion();
   const _sampleOut = {
     index: 0,
     sector: 6,
@@ -224,36 +202,22 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     bankDeg: 0,
     signedCurvature: 0,
     slope: 0,
+    surface: 'plastic',
     jumpZone: 0,
     jumpLaunch: 0,
-  };
-  const _nextSampleOut = {
-    index: 0,
-    sector: 6,
-    position: new THREE.Vector3(),
-    tangent: new THREE.Vector3(),
-    right: new THREE.Vector3(),
-    normal: new THREE.Vector3(),
-    bankDeg: 0,
-    signedCurvature: 0,
-    slope: 0,
-    jumpZone: 0,
-    jumpLaunch: 0,
+    boostPad: 0,
+    lapProgress: 0,
   };
 
   function sampleTrackAtArcLength(sVal, out = _sampleOut) {
     const wrappedS = ((sVal % totalLength) + totalLength) % totalLength;
 
-    // Binary search in samples[].arc_length_m
     let lo = 0;
     let hi = N - 1;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      if (samples[mid].arc_length_m <= wrappedS) {
-        lo = mid;
-      } else {
-        hi = mid - 1;
-      }
+      if (samples[mid].arc_length_m <= wrappedS) lo = mid;
+      else hi = mid - 1;
     }
 
     const i0 = lo;
@@ -271,89 +235,95 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     out.right.copy(smoothRights[i0]).lerp(smoothRights[i1], alpha).normalize();
     out.normal.copy(smoothNormals[i0]).lerp(smoothNormals[i1], alpha).normalize();
 
-    const signedCurvature = THREE.MathUtils.lerp(
-      smoothCurvatures[i0],
-      smoothCurvatures[i1],
-      alpha
-    );
-    const bankDeg = THREE.MathUtils.lerp(smoothBanks[i0], smoothBanks[i1], alpha);
-
     out.index = i0;
     out.sector = s0.sector;
-    out.bankDeg = bankDeg;
-    out.signedCurvature = signedCurvature;
+    out.bankDeg = THREE.MathUtils.lerp(smoothBanks[i0], smoothBanks[i1], alpha);
+    out.signedCurvature = THREE.MathUtils.lerp(smoothCurvatures[i0], smoothCurvatures[i1], alpha);
     out.slope = out.tangent.y;
+    out.surface = normalizeSurfaceId(s0.surface || 'plastic');
     out.jumpZone = Number(s0.jump_zone || 0);
     out.jumpLaunch = Number(s0.jump_launch || 0);
+    out.boostPad = Number(s0.boost_pad || 0);
+    out.lapProgress = ((wrappedS - startFinishArc + totalLength) % totalLength) / totalLength;
     return out;
   }
 
-  // -------------------------------------------------------------------------
-  // VEHICLE STATE & INPUT LISTENERS
-  // -------------------------------------------------------------------------
-  const keys = {
-    forward: false,
-    backward: false,
-    left: false,
-    right: false,
-  };
-  const kbKeys = {
-    forward: false,
-    backward: false,
-    left: false,
-    right: false,
-  };
-  const touchKeys = {
-    forward: false,
-    backward: false,
-    left: false,
-    right: false,
-  };
+  // Vehicle Profile + Settings
+  let vehicleProfile = options.vehicleProfile || buildVehicleProfile('beach_buggy');
+  let steeringSensitivity = options.steeringSensitivity || 1.0;
+
+  // Input Tracking
+  const keys = { forward: false, backward: false, left: false, right: false, boost: false };
+  const kbKeys = { forward: false, backward: false, left: false, right: false, boost: false };
+  const touchKeys = { forward: false, backward: false, left: false, right: false, boost: false };
 
   const state = {
-    s: sectorStartArcs[6], // Start on Sector 6 G915 Viaduct approaching Start/Finish gantry
-    lateralOffset: 0.0, // -0.0078m to +0.0078m across the 22mm roadbed
+    s: sectorStartArcs[6],
+    lapProgress: 0.0,
+    totalProgressMeters: 0.0,
+    lateralOffset: 0.0,
     lateralVel: 0.0,
-    speed: 0.0, // Stationary (0.0 m/s) in Manual Mode at startup until player presses W/Up or P
-    headingYaw: 0.0, // World-differential heading yaw relative to track tangent (clamped to [-1.05, +1.05] = ±60°)
-    turnRight: 0.0, // +1 for D/Right, -1 for A/Left
-    steerSmooth: 0.0, // Progressive smoothed manual steering input
-    steerAngle: 0.0, // Front wheel steering angle in radians (+0.45 Left A, -0.45 Right D)
+    speed: 0.0,
+    headingYaw: 0.0,
+    turnRight: 0.0,
+    steerSmooth: 0.0,
+    steerAngle: 0.0,
     throttle: 0.0,
     isBraking: false,
     accel: 0.0,
     topSpeedMultiplier: 1.0,
     steerInput: 0.0,
     isDrifting: false,
-    driftDir: 0, // -1 left, +1 right
+    driftDir: 0,
     driftAngle: 0.0,
     driftChargeTimer: 0.0,
     cornerCleanTimer: 0.0,
-    boostCharge: 1.0, // 0.0 to 1.0 (3 tiers)
-    boostActive: 0.0, // remaining turbo boost timer
+    boostCharge: 0.65,
+    boostActive: 0.0,
+    boostPadCooldown: 0.0,
     hopHeight: 0.0,
     hopVel: 0.0,
     airborne: false,
     jumpCooldown: 0.0,
     jumpCount: 0,
     airTime: 0.0,
+    airPitch: 0.0,
+    airRoll: 0.0,
+    airYaw: 0.0,
+    flipsCompleted: 0,
+    rollsCompleted: 0,
+    spinsCompleted: 0,
     stuntScore: 0,
+    stuntCombo: 1,
+    stuntComboTimer: 0.0,
+    lastStuntEvent: null,
     lastLandingImpulse: 0.0,
     manualJumpRequested: false,
     curbRumble: 0.0,
     railImpactActive: false,
     railHitCooldown: 0.0,
+    hazardHitTimer: 0.0,
     downforceG: 1.0,
+    surface: 'plastic',
     surfaceId: 'plastic',
+    surfaceLabel: 'Coaster Plastic',
     surfaceGripMultiplier: 1.0,
     surfaceSpeedMultiplier: 1.0,
-    autopilot: false, // Starts 100% in Manual Mode at 0.0 m/s!
-    victoryCruise: false, // Celebratory AI cruise after completing 3 laps
-    raceClockActive: false, // Starts ticking when F1 5-light countdown turns OFF (or when driving begins)
-    countdownLocked: false, // Holds kart at starting grid while 5 F1 red lights count down
+    surfaceParticleColor: 0xe6e8ee,
+    surfaceParticleRate: 1.0,
+    surfaceTirePitchMult: 1.0,
+    activeShortcut: null,
+    shortcutsUsedCount: 0,
+    shortcutsUsedIds: [],
+    autopilot: false,
+    victoryCruise: false,
+    paused: false,
+    raceClockActive: false,
+    countdownLocked: false,
     wasCountdownLocked: false,
     launchWindowTimer: 0.0,
     lapCount: 1,
+    maxLaps,
     currentLapTime: 0.0,
     totalRaceTime: 0.0,
     lapTimes: [],
@@ -373,6 +343,10 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     railZone: 'TRACK',
     angledIntoRail: false,
     steeringAway: false,
+    isWrongWay: false,
+    isStuck: false,
+    nextCheckpointIndex: 0,
+    totalCheckpoints: checkpointTracker.checkpointsLapP.length,
     position: new THREE.Vector3(0, 0.035, 0.255),
     tangent: new THREE.Vector3(-1, 0, 0),
     right: new THREE.Vector3(0, 0, -1),
@@ -384,71 +358,125 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
   let onModeChangeCallback = null;
   let onRaceFinishCallback = null;
   let onRailImpactCallback = null;
+  let onBoostCallback = null;
+  let onJumpCallback = null;
+  let onLandCallback = null;
+  let onStuntCallback = null;
+  let onCheckpointCallback = null;
+  let onShortcutCallback = null;
+  let onHazardCallback = null;
 
   function computeActiveKeysStr() {
     return (
-      [keys.forward && 'W', keys.left && 'A', keys.backward && 'S', keys.right && 'D']
+      [keys.forward && 'W', keys.left && 'A', keys.backward && 'S', keys.right && 'D', keys.boost && 'BOOST']
         .filter(Boolean)
         .join('+') || 'NONE'
     );
   }
 
-  function computeRailZone(latOffset) {
-    if (latOffset <= -0.0089) return 'L-RAIL';
-    if (latOffset >= 0.0089) return 'R-RAIL';
-    if (latOffset <= -0.0078) return 'L-CURB';
-    if (latOffset >= 0.0078) return 'R-CURB';
+  function computeRailZone(latOffset, curbLimit = baseCurbInner, railLimit = baseRailLimit) {
+    if (latOffset <= -railLimit + 0.0001) return 'L-RAIL';
+    if (latOffset >= railLimit - 0.0001) return 'R-RAIL';
+    if (latOffset <= -curbLimit) return 'L-CURB';
+    if (latOffset >= curbLimit) return 'R-CURB';
     return 'TRACK';
   }
 
-  /**
-   * Updates 3D world position and right-handed basis quaternion (det = +1)
-   * from the current spline arc-length `state.s`, `state.lateralOffset`, and `state.headingYaw`.
-   */
+  function getShortcutCenterAndLimits(lapP) {
+    if (!state.activeShortcut) {
+      return { branchCenter: 0, curbLimit: baseCurbInner, railLimit: baseRailLimit };
+    }
+    const sc = state.activeShortcut;
+    const span = sc.exitLapP - sc.entryLapP;
+    const progress = THREE.MathUtils.clamp((lapP - sc.entryLapP) / Math.max(0.01, span), 0, 1);
+    const bell = Math.sin(progress * Math.PI);
+    return {
+      branchCenter: sc.lateralOffsetDelta * bell,
+      curbLimit: baseCurbInner * 0.85,
+      railLimit: baseRailLimit * 0.9,
+    };
+  }
+
   function syncPoseFromSpline() {
     const newFrame = sampleTrackAtArcLength(state.s);
     state.sector = newFrame.sector;
+    state.lapProgress = newFrame.lapProgress;
     state.bankDeg = newFrame.bankDeg;
     state.slope = newFrame.slope;
     state.curvature = Math.abs(newFrame.signedCurvature);
     state.signedCurvature = newFrame.signedCurvature;
-    state.distToLeftRailMm = (state.lateralOffset - -0.0090) * 1000;
-    state.distToRightRailMm = (0.0090 - state.lateralOffset) * 1000;
-    state.railZone = computeRailZone(state.lateralOffset);
+    const { branchCenter, curbLimit, railLimit } = getShortcutCenterAndLimits(newFrame.lapProgress);
+    const relLat = state.lateralOffset - branchCenter;
+    state.distToLeftRailMm = (relLat - -railLimit) * 1000;
+    state.distToRightRailMm = (railLimit - relLat) * 1000;
+    state.railZone = computeRailZone(relLat, curbLimit, railLimit);
     state.activeKeysStr = computeActiveKeysStr();
     state.tangent.copy(newFrame.tangent);
     state.right.copy(newFrame.right);
     state.normal.copy(newFrame.normal);
 
-    // Compute magnetic/aerodynamic downforce G-load (1.0G + speed^2 banking G)
     state.downforceG =
       1.0 +
       (state.speed * state.speed) / 0.26 +
       Math.abs(Math.sin(THREE.MathUtils.degToRad(newFrame.bankDeg))) * 0.65;
 
-    // World 3D position = spline center + right * lateralOffset + normal * surfaceClearance
+    const surface = getSurfacePhysics(newFrame.surface);
     const rumbleLift =
-      state.curbRumble > 0
-        ? Math.abs(Math.sin(state.s * 620.0)) * 0.00028 * state.curbRumble
+      state.curbRumble > 0 || surface.rumble > 0.2
+        ? Math.abs(Math.sin(state.s * 620.0)) * 0.00026 * Math.max(state.curbRumble, surface.rumble)
         : 0.0;
 
+    const rideBias = vehicleProfile?.visual?.rideHeightBias || 0.0;
     state.position
       .copy(newFrame.position)
       .addScaledVector(newFrame.right, state.lateralOffset)
-      .addScaledVector(newFrame.normal, 0.0003 + rumbleLift + state.hopHeight);
+      .addScaledVector(newFrame.normal, 0.0003 + rideBias + rumbleLift + state.hopHeight);
 
     state.altitudeMm = Math.max(0, state.position.y * 1000.0);
 
-    // Right-handed orthonormal basis: +X = left = normal x tangent, +Y = normal, +Z = tangent (det = +1)
     _left.crossVectors(newFrame.normal, newFrame.tangent).normalize();
     _rotMat.makeBasis(_left, newFrame.normal, newFrame.tangent);
     _baseQuat.setFromRotationMatrix(_rotMat);
     _yawQuat.setFromAxisAngle(newFrame.normal, state.headingYaw);
     state.quaternion.copy(_yawQuat.multiply(_baseQuat));
+
+    // Apply airborne stunt rotation visually in local chassis space
+    if (state.airborne && (Math.abs(state.airPitch) > 0.001 || Math.abs(state.airRoll) > 0.001 || Math.abs(state.airYaw) > 0.001)) {
+      _trickEuler.set(state.airPitch, state.airYaw, state.airRoll, 'YXZ');
+      _trickQuat.setFromEuler(_trickEuler);
+      state.quaternion.multiply(_trickQuat);
+    }
+
+    state.totalProgressMeters = checkpointTracker.getTotalProgressMeters(
+      state.lapCount,
+      state.s,
+      state.raceFinished
+    );
   }
 
-  // Initialize exact right-handed pose at the Start/Finish gantry before frame 1
   syncPoseFromSpline();
+
+  function awardStunt(label, basePoints, emitCallback = true) {
+    if (state.stuntComboTimer > 0) {
+      state.stuntCombo = Math.min(6, state.stuntCombo + 1);
+    } else {
+      state.stuntCombo = 1;
+    }
+    state.stuntComboTimer = 3.2;
+    const awarded = Math.round(basePoints * state.stuntCombo);
+    state.stuntScore += awarded;
+    state.boostCharge = Math.min(1.0, state.boostCharge + 0.14);
+    state.lastStuntEvent = {
+      label,
+      points: awarded,
+      combo: state.stuntCombo,
+      timestamp: Date.now(),
+    };
+    if (emitCallback && onStuntCallback) {
+      onStuntCallback(state.lastStuntEvent, state.stuntScore);
+    }
+    return awarded;
+  }
 
   function setAutopilot(val) {
     const nextVal = Boolean(val);
@@ -466,19 +494,14 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
       state.cornerCleanTimer = 0.0;
       state.railImpactActive = false;
       state.railHitCooldown = 0.0;
-      if (state.speed < 0.10) {
-        state.speed = 0.187;
-      }
+      if (state.speed < 0.1) state.speed = 0.187;
     }
-    if (changed && onModeChangeCallback) {
-      onModeChangeCallback(nextVal);
-    }
+    if (changed && onModeChangeCallback) onModeChangeCallback(nextVal);
   }
 
-  function teleportToSector(sectorNum) {
-    const targetArc = sectorStartArcs[sectorNum] ?? sectorStartArcs[6] ?? 0.0;
+  function clearKinematicsAt(targetArc, lateral = 0.0) {
     state.s = targetArc;
-    state.lateralOffset = 0.0;
+    state.lateralOffset = lateral;
     state.lateralVel = 0.0;
     state.headingYaw = 0.0;
     state.turnRight = 0.0;
@@ -495,6 +518,7 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     state.cornerCleanTimer = 0.0;
     state.railImpactActive = false;
     state.railHitCooldown = 0.0;
+    state.hazardHitTimer = 0.0;
     state.angledIntoRail = false;
     state.steeringAway = false;
     state.lastRoadTurnDeg = 0.0;
@@ -505,9 +529,33 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     state.airborne = false;
     state.jumpCooldown = 0.0;
     state.airTime = 0.0;
+    state.airPitch = 0.0;
+    state.airRoll = 0.0;
+    state.airYaw = 0.0;
+    state.flipsCompleted = 0;
+    state.rollsCompleted = 0;
+    state.spinsCompleted = 0;
     state.manualJumpRequested = false;
     state.lastLandingImpulse = 0.0;
+    state.activeShortcut = null;
+    state.isWrongWay = false;
+    state.isStuck = false;
+  }
+
+  function teleportToSector(sectorNum) {
+    const targetArc = sectorStartArcs[sectorNum] ?? sectorStartArcs[6] ?? 0.0;
+    clearKinematicsAt(targetArc, 0.0);
     state.speed = state.autopilot || state.victoryCruise ? 0.187 : 0.0;
+    syncPoseFromSpline();
+  }
+
+  function recoverToCheckpoint() {
+    if (state.raceFinished || state.countdownLocked) return;
+    const targetArc = checkpointTracker.getRecoveryArc();
+    clearKinematicsAt(targetArc, 0.0);
+    state.speed = 0.06;
+    checkpointTracker.wrongWayTimer = 0;
+    checkpointTracker.stuckTimer = 0;
     syncPoseFromSpline();
   }
 
@@ -519,15 +567,22 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     state.lapCount = 1;
     state.lapTimes = [];
     state.finishTotalTime = null;
+    state.bestLapTime = null;
+    state.lastLapTime = null;
     state.raceClockActive = false;
     state.countdownLocked = false;
     state.wasCountdownLocked = false;
     state.launchWindowTimer = 0.0;
-    state.cornerCleanTimer = 0.0;
-    state.railImpactActive = false;
-    state.railHitCooldown = 0.0;
-    state.angledIntoRail = false;
-    state.steeringAway = false;
+    state.boostCharge = 0.65;
+    state.stuntScore = 0;
+    state.stuntCombo = 1;
+    state.stuntComboTimer = 0.0;
+    state.lastStuntEvent = null;
+    state.jumpCount = 0;
+    state.shortcutsUsedCount = 0;
+    state.shortcutsUsedIds = [];
+    checkpointTracker.reset();
+    state.nextCheckpointIndex = 0;
     teleportToSector(6);
   }
 
@@ -535,11 +590,21 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     state.countdownLocked = false;
     state.wasCountdownLocked = false;
     state.raceClockActive = true;
-    state.launchWindowTimer = 0.30;
+    state.launchWindowTimer = 0.35;
     if (!state.autopilot && !state.victoryCruise && keys.forward) {
-      state.boostActive = Math.max(state.boostActive, 0.75);
+      state.boostActive = Math.max(state.boostActive, 0.8);
       state.launchWindowTimer = 0.0;
+      if (onBoostCallback) onBoostCallback('grid_launch');
     }
+  }
+
+  function triggerManualBoost() {
+    if (state.paused || state.countdownLocked || state.raceFinished || state.autopilot) return false;
+    if (state.boostCharge < 0.18) return false;
+    const isFresh = state.boostActive <= 0.05;
+    state.boostActive = Math.max(state.boostActive, 0.45);
+    if (isFresh && onBoostCallback) onBoostCallback('manual');
+    return true;
   }
 
   function syncCombinedKeys() {
@@ -547,6 +612,7 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     keys.backward = Boolean(kbKeys.backward || touchKeys.backward);
     keys.left = Boolean(kbKeys.left || touchKeys.left);
     keys.right = Boolean(kbKeys.right || touchKeys.right);
+    keys.boost = Boolean(kbKeys.boost || touchKeys.boost);
     state.activeKeysStr = computeActiveKeysStr();
   }
 
@@ -554,9 +620,7 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     if (!(dir in touchKeys)) return;
     const nextDown = Boolean(isDown);
     touchKeys[dir] = nextDown;
-    if (nextDown && state.autopilot) {
-      setAutopilot(false);
-    }
+    if (nextDown && state.autopilot) setAutopilot(false);
     syncCombinedKeys();
   }
 
@@ -565,106 +629,182 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     touchKeys.backward = false;
     touchKeys.left = false;
     touchKeys.right = false;
+    touchKeys.boost = false;
     syncCombinedKeys();
   }
 
-  // Pure Grip Racing (W/A/S/D or Arrow Keys only, plus P for Autopilot and R for Reset)
+  function onKeyDown(e) {
+    if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) && !e.target.readOnly) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const code = e.code;
+    if (code === 'KeyW' || code === 'ArrowUp') {
+      kbKeys.forward = true;
+      if (state.autopilot) setAutopilot(false);
+    } else if (code === 'KeyS' || code === 'ArrowDown') {
+      kbKeys.backward = true;
+      if (state.autopilot) setAutopilot(false);
+    } else if (code === 'KeyA' || code === 'ArrowLeft') {
+      kbKeys.left = true;
+      if (state.autopilot) setAutopilot(false);
+    } else if (code === 'KeyD' || code === 'ArrowRight') {
+      kbKeys.right = true;
+      if (state.autopilot) setAutopilot(false);
+    } else if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyE' || code === 'KeyB') {
+      kbKeys.boost = true;
+      if (!e.repeat) triggerManualBoost();
+      if (state.autopilot) setAutopilot(false);
+    } else if (code === 'Space') {
+      if (!e.repeat) state.manualJumpRequested = true;
+      e.preventDefault();
+      if (state.autopilot) setAutopilot(false);
+    } else if (code === 'KeyR') {
+      if (!e.repeat) recoverToCheckpoint();
+    }
+    syncCombinedKeys();
+  }
+
+  function onKeyUp(e) {
+    const code = e.code;
+    if (code === 'KeyW' || code === 'ArrowUp') kbKeys.forward = false;
+    else if (code === 'KeyS' || code === 'ArrowDown') kbKeys.backward = false;
+    else if (code === 'KeyA' || code === 'ArrowLeft') kbKeys.left = false;
+    else if (code === 'KeyD' || code === 'ArrowRight') kbKeys.right = false;
+    else if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyE' || code === 'KeyB') kbKeys.boost = false;
+    syncCombinedKeys();
+  }
+
+  function onWindowBlur() {
+    kbKeys.forward = false;
+    kbKeys.backward = false;
+    kbKeys.left = false;
+    kbKeys.right = false;
+    kbKeys.boost = false;
+    clearTouchKeys();
+  }
+
   if (typeof window !== 'undefined' && window.addEventListener) {
-    window.addEventListener('keydown', (e) => {
-      if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName) && !e.target.readOnly) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const code = e.code;
-      if (code === 'KeyW' || code === 'ArrowUp') {
-        kbKeys.forward = true;
-        if (state.autopilot) setAutopilot(false);
-      } else if (code === 'KeyS' || code === 'ArrowDown') {
-        kbKeys.backward = true;
-        if (state.autopilot) setAutopilot(false);
-      } else if (code === 'KeyA' || code === 'ArrowLeft') {
-        kbKeys.left = true;
-        if (state.autopilot) setAutopilot(false);
-      } else if (code === 'KeyD' || code === 'ArrowRight') {
-        kbKeys.right = true;
-        if (state.autopilot) setAutopilot(false);
-      } else if (code === 'Space') {
-        if (!e.repeat) state.manualJumpRequested = true;
-        e.preventDefault();
-        if (state.autopilot) setAutopilot(false);
-      } else if (code === 'KeyP') {
-        setAutopilot(!state.autopilot);
-      } else if (code === 'KeyR') {
-        resetToStart();
-      }
-      syncCombinedKeys();
-    });
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+  }
 
-    window.addEventListener('keyup', (e) => {
-      const code = e.code;
-      if (code === 'KeyW' || code === 'ArrowUp') kbKeys.forward = false;
-      else if (code === 'KeyS' || code === 'ArrowDown') kbKeys.backward = false;
-      else if (code === 'KeyA' || code === 'ArrowLeft') kbKeys.left = false;
-      else if (code === 'KeyD' || code === 'ArrowRight') kbKeys.right = false;
-      syncCombinedKeys();
-    });
+  function applyHazardHit(severity = 0.55, pushLateral = 0.0025) {
+    if (state.hazardHitTimer > 0 || state.raceFinished || state.autopilot) return false;
+    const resist = vehicleProfile?.physics?.impactResist || 1.0;
+    const adjSeverity = THREE.MathUtils.clamp(severity / resist, 0.25, 1.0);
+    state.hazardHitTimer = 0.55;
+    state.speed *= 1.0 - 0.36 * adjSeverity;
+    state.boostActive = 0.0;
+    state.hopVel = Math.max(state.hopVel, 0.011 * adjSeverity);
+    state.headingYaw = THREE.MathUtils.clamp(state.headingYaw + (pushLateral >= 0 ? 0.18 : -0.18), -0.35, 0.35);
+    state.stuntCombo = 1;
+    state.stuntComboTimer = 0;
+    if (onHazardCallback) onHazardCallback(adjSeverity);
+    return true;
+  }
 
-    window.addEventListener('blur', () => {
-      kbKeys.forward = false;
-      kbKeys.backward = false;
-      kbKeys.left = false;
-      kbKeys.right = false;
-      clearTouchKeys();
-    });
+  function applyKartBumper(lateralPush = 0.0018, speedDelta = -0.015) {
+    if (state.countdownLocked || state.raceFinished) return;
+    const resist = vehicleProfile?.physics?.impactResist || 1.0;
+    state.lateralOffset += lateralPush / Math.max(0.7, resist);
+    state.speed = Math.max(0.02, state.speed + speedDelta / resist);
+    state.hopVel = Math.max(state.hopVel, 0.004);
   }
 
   // -------------------------------------------------------------------------
   // 60FPS PHYSICS STEP
   // -------------------------------------------------------------------------
   function stepPhysics(dt) {
+    if (state.paused) return state;
+
     const clampedDt = Math.min(dt, 0.05);
     const prevSpeed = state.speed;
     const frame = sampleTrackAtArcLength(state.s);
     state.activeKeysStr = computeActiveKeysStr();
     state.signedCurvature = frame.signedCurvature;
+    state.lapProgress = frame.lapProgress;
 
-    const surfaceProfiles = {
-      plastic: { grip: 1.00, speed: 1.00 },
-      wood: { grip: 0.90, speed: 0.92 },
-      'bed-fabric': { grip: 1.08, speed: 0.68 },
-      carpet: { grip: 1.12, speed: 0.72 },
-      tile: { grip: 0.72, speed: 1.04 },
-      glass: { grip: 0.55, speed: 1.10 },
-    };
-    const surface = surfaceProfiles[frame.surface] || surfaceProfiles.plastic;
-    state.surfaceId = frame.surface || 'plastic';
-    state.surfaceGripMultiplier = surface.grip;
-    state.surfaceSpeedMultiplier = surface.speed;
-
-    // Calibrated speeds in real meters/second (1:150 N-scale: ~15% reduction from 1:87 to balance lower eye-height optical flow)
-    const manualMaxSpeed = 0.195 * state.topSpeedMultiplier * state.surfaceSpeedMultiplier;
-    const boostMaxSpeed = 0.289 * state.topSpeedMultiplier * state.surfaceSpeedMultiplier;
-    const autopilotCruiseSpeed = 0.204 * state.topSpeedMultiplier;
-    const manualAccel = 0.204; // Smooth progressive acceleration (0 -> top speed in ~1.0s)
-
+    if (state.stuntComboTimer > 0) {
+      state.stuntComboTimer = Math.max(0, state.stuntComboTimer - clampedDt);
+      if (state.stuntComboTimer === 0) state.stuntCombo = 1;
+    }
+    if (state.hazardHitTimer > 0) {
+      state.hazardHitTimer = Math.max(0, state.hazardHitTimer - clampedDt);
+    }
+    if (state.boostPadCooldown > 0) {
+      state.boostPadCooldown = Math.max(0, state.boostPadCooldown - clampedDt);
+    }
     if (state.railHitCooldown > 0) {
       state.railHitCooldown = Math.max(0.0, state.railHitCooldown - clampedDt);
     }
 
-    // Track F1 5-light countdown lights-out transition for F1 Grid Launch Surge (0.30s window)
+    // Surface Physics (all 11 household materials + vehicle offroad adaptation)
+    const surf = getSurfacePhysics(frame.surface);
+    const vPhys = vehicleProfile?.physics || {};
+    const offroadBonus = ['carpet', 'fabric', 'mattress', 'cardboard'].includes(surf.id)
+      ? vPhys.surfaceOffroadBonus || 0
+      : 0;
+
+    state.surface = surf.id;
+    state.surfaceId = surf.id;
+    state.surfaceLabel = surf.label;
+    state.surfaceGripMultiplier = THREE.MathUtils.clamp(surf.grip * (vPhys.gripMult || 1.0), 0.45, 1.45);
+    state.surfaceSpeedMultiplier = THREE.MathUtils.clamp(surf.speed + offroadBonus, 0.62, 1.18);
+    state.surfaceParticleColor = surf.particleColor;
+    state.surfaceParticleRate = surf.particleRate;
+    state.surfaceTirePitchMult = surf.tirePitchMult;
+
+    const vehTopMult = vPhys.topSpeedMult || 1.0;
+    const vehAccelMult = vPhys.accelMult || 1.0;
+    const vehBoostPower = vPhys.boostPowerMult || 1.0;
+    const vehBoostCharge = vPhys.boostChargeMult || 1.0;
+    const vehJumpMult = vPhys.jumpMult || 1.0;
+    const vehAirControl = vPhys.airControlMult || 1.0;
+    const vehDriftSlip = vPhys.driftSlipMult || 1.0;
+
+    const manualMaxSpeed = 0.195 * state.topSpeedMultiplier * vehTopMult * state.surfaceSpeedMultiplier;
+    const boostMaxSpeed = 0.289 * state.topSpeedMultiplier * vehTopMult * vehBoostPower * Math.max(0.88, state.surfaceSpeedMultiplier);
+    const autopilotCruiseSpeed = 0.204 * state.topSpeedMultiplier * vehTopMult;
+    const manualAccel = 0.204 * vehAccelMult * surf.accel;
+
+    // F1 Grid Launch Surge
     if (state.countdownLocked) {
       state.wasCountdownLocked = true;
       state.launchWindowTimer = 0.0;
     } else if (state.wasCountdownLocked) {
       state.wasCountdownLocked = false;
-      state.launchWindowTimer = 0.30;
+      state.launchWindowTimer = 0.35;
     }
-
     if (state.launchWindowTimer > 0) {
       if (!state.autopilot && !state.victoryCruise && keys.forward) {
-        state.boostActive = Math.max(state.boostActive, 0.75);
+        state.boostActive = Math.max(state.boostActive, 0.8);
         state.launchWindowTimer = 0.0;
+        if (onBoostCallback) onBoostCallback('grid_launch');
       } else {
         state.launchWindowTimer = Math.max(0.0, state.launchWindowTimer - clampedDt);
       }
+    }
+
+    // Spline Boost Pad Trigger
+    if (frame.boostPad > 0 && state.boostPadCooldown <= 0 && !state.airborne && !state.countdownLocked) {
+      state.boostPadCooldown = 0.75;
+      state.boostActive = Math.max(state.boostActive, 0.95);
+      state.boostCharge = Math.min(1.0, state.boostCharge + 0.22);
+      if (onBoostCallback) onBoostCallback('pad');
+    }
+
+    // Manual continuous Boost key consumption
+    if (!state.autopilot && !state.countdownLocked && !state.raceFinished && keys.boost && state.boostCharge > 0.02) {
+      const wasActive = state.boostActive > 0.05;
+      state.boostActive = Math.max(state.boostActive, 0.12);
+      state.boostCharge = Math.max(0.0, state.boostCharge - clampedDt * 0.55);
+      if (!wasActive && onBoostCallback) onBoostCallback('manual');
+    }
+
+    if (state.boostActive > 0) {
+      state.boostActive = Math.max(0.0, state.boostActive - clampedDt);
+    } else if (!state.isDrifting) {
+      state.boostCharge = Math.min(1.0, state.boostCharge + clampedDt * 0.065 * vehBoostCharge);
     }
 
     const isAiCruise = state.autopilot;
@@ -672,45 +812,26 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     let turnRight = 0.0;
 
     if (isAiCruise) {
-      // Smooth Cinematic AI Coaster Cruise (~75 km/h on straights, pulled back smoothly around Cat & Lamp curves)
       throttle = 1.0;
-      const idealApexOffset = THREE.MathUtils.clamp(
-        -frame.signedCurvature * 0.0005,
-        -0.0014,
-        0.0014
-      );
+      const idealApexOffset = THREE.MathUtils.clamp(-frame.signedCurvature * 0.0005, -0.0014, 0.0014);
       const latError = idealApexOffset - state.lateralOffset;
       turnRight = THREE.MathUtils.clamp(latError * 36.0, -0.35, 0.35);
       state.steerSmooth = turnRight;
-
       const targetAutoYaw = THREE.MathUtils.clamp(-turnRight * 0.14, -0.14, 0.14);
-      const yawAlpha = 1.0 - Math.exp(-10.5 * clampedDt);
-      state.headingYaw = THREE.MathUtils.lerp(state.headingYaw, targetAutoYaw, yawAlpha);
-
-      // Auto-drift with sparks inside the Cat 360° Helix (Sector 2), Lamp Corkscrew (Sector 4), and Mouse C-turn (Sector 5)
-      const driftAlpha = 1.0 - Math.exp(-8.0 * clampedDt);
-      if (Math.abs(frame.signedCurvature) > 0.52 && state.speed > 0.10) {
+      state.headingYaw = THREE.MathUtils.lerp(state.headingYaw, targetAutoYaw, 1.0 - Math.exp(-10.5 * clampedDt));
+      if (Math.abs(frame.signedCurvature) > 0.52 && state.speed > 0.1) {
         state.isDrifting = true;
         state.driftDir = Math.sign(frame.signedCurvature) || 1;
-        state.driftAngle = THREE.MathUtils.lerp(
-          state.driftAngle,
-          -state.driftDir * 0.20,
-          driftAlpha
-        );
-        state.boostCharge = Math.min(1.0, state.boostCharge + clampedDt * 0.28);
+        state.driftAngle = THREE.MathUtils.lerp(state.driftAngle, -state.driftDir * 0.2, 1.0 - Math.exp(-8.0 * clampedDt));
       } else {
         state.isDrifting = false;
         state.driftDir = 0;
-        state.driftAngle = THREE.MathUtils.lerp(state.driftAngle, 0.0, driftAlpha);
+        state.driftAngle = THREE.MathUtils.lerp(state.driftAngle, 0.0, 1.0 - Math.exp(-8.0 * clampedDt));
       }
-
       if (frame.sector === 6 && state.boostCharge > 0.45) {
-        // Fire gentle turbo boost ONLY on Sector 6 Logitech G915 straightaway in Autopilot
         state.boostActive = 0.45;
-        state.boostCharge = Math.max(0.2, state.boostCharge - clampedDt * 0.35);
       }
     } else if (state.raceFinished) {
-      // Post-finish stop: lock out manual throttle/steering and gently straighten the car as it brakes to a stop
       throttle = 0.0;
       turnRight = 0.0;
       state.boostActive = 0.0;
@@ -720,47 +841,16 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
       state.headingYaw = THREE.MathUtils.lerp(state.headingYaw, 0.0, stopAlpha);
       state.driftAngle = THREE.MathUtils.lerp(state.driftAngle, 0.0, stopAlpha);
     } else {
-      // Manual Player Control (Pure Grip W/A/S/D or Arrow Keys)
       if (keys.forward) throttle += 1.0;
       if (keys.backward) throttle -= 1.0;
-      turnRight = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+      turnRight = ((keys.right ? 1 : 0) - (keys.left ? 1 : 0)) * steeringSensitivity;
     }
 
     state.throttle = throttle;
     state.isBraking = !isAiCruise && throttle < -0.15 && state.speed > 0.015;
 
-    if (state.boostActive > 0) {
-      state.boostActive = Math.max(0.0, state.boostActive - clampedDt);
-    } else if (!state.isDrifting) {
-      // Passive ambient trickle charge
-      state.boostCharge = Math.min(1.0, state.boostCharge + clampedDt * 0.06);
-    }
-
-    // Longitudinal speed update
     const sWrapped = ((state.s % totalLength) + totalLength) % totalLength;
     const curvatureNorm = THREE.MathUtils.clamp(Math.abs(frame.signedCurvature) / 1.25, 0.0, 1.0);
-    const inCatEnvelope =
-      THREE.MathUtils.smoothstep(sWrapped, 0.40, 0.56) *
-      (1.0 - THREE.MathUtils.smoothstep(sWrapped, 1.20, 1.38));
-    const inLampEnvelope =
-      THREE.MathUtils.smoothstep(sWrapped, 1.46, 1.64) *
-      (1.0 - THREE.MathUtils.smoothstep(sWrapped, 2.34, 2.52));
-    // AI cruise speed envelopes for Cat Helix & Lamp Corkscrew
-    const catProgress = THREE.MathUtils.clamp((sWrapped - 0.46) / 0.86, 0.0, 1.0);
-    const catDynamicSlowdown =
-      inCatEnvelope *
-      (0.34 * Math.exp(-Math.pow((catProgress - 0.24) / 0.26, 2.0)) +
-        0.14 * (1.0 - catProgress) +
-        0.045 * Math.sin(catProgress * Math.PI * 3.0));
-    const lampProgress = THREE.MathUtils.clamp((sWrapped - 1.50) / 0.98, 0.0, 1.0);
-    const lampDynamicSlowdown =
-      inLampEnvelope *
-      (0.36 * Math.exp(-Math.pow((lampProgress - 0.38) / 0.28, 2.0)) +
-        0.12 * (1.0 - lampProgress) +
-        0.05 * Math.cos(lampProgress * Math.PI * 2.5));
-
-    const throttleCadenceWave =
-      0.032 * Math.sin(sWrapped * 11.2) + 0.021 * Math.cos(sWrapped * 18.7);
     const slopeSpeedDelta = THREE.MathUtils.clamp(
       frame.slope > 0 ? -frame.slope * 0.68 : -frame.slope * 0.42,
       -0.25,
@@ -768,309 +858,225 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
     );
 
     if (isAiCruise) {
-      const baseSlowdown = Math.max(
-        catDynamicSlowdown,
-        lampDynamicSlowdown,
-        curvatureNorm * 0.24
-      );
-      const cornerSpeedFactor = THREE.MathUtils.clamp(
-        1.0 - baseSlowdown + slopeSpeedDelta + throttleCadenceWave,
-        0.56,
-        1.12
-      );
-
-      const baseAutoSpeed = autopilotCruiseSpeed * cornerSpeedFactor;
+      const cornerSpeedFactor = THREE.MathUtils.clamp(1.0 - curvatureNorm * 0.24 + slopeSpeedDelta, 0.58, 1.12);
       const targetAutoSpeed =
         state.boostActive > 0 && (frame.sector === 6 || state.victoryCruise)
           ? boostMaxSpeed * 0.88
-          : baseAutoSpeed;
-      const gravitySlopeAccel = -frame.slope * 0.16;
-      const speedErr = targetAutoSpeed - state.speed;
-      const autoAccel = THREE.MathUtils.clamp(speedErr * 4.2, -0.95, 0.48);
-      state.speed += (autoAccel + gravitySlopeAccel) * clampedDt;
-      state.speed = THREE.MathUtils.clamp(state.speed, 0.0, boostMaxSpeed);
+          : autopilotCruiseSpeed * cornerSpeedFactor;
+      const autoAccel = THREE.MathUtils.clamp((targetAutoSpeed - state.speed) * 4.2, -0.95, 0.48);
+      state.speed = THREE.MathUtils.clamp(state.speed + (autoAccel - frame.slope * 0.16) * clampedDt, 0.0, boostMaxSpeed);
     } else {
-      // Manual mode: NO scripted Cat Helix or Lamp Corkscrew speed caps — player controls their own cornering speed!
-      const dynamicManualTopFactor = THREE.MathUtils.clamp(
-        1.0 + slopeSpeedDelta * 0.45,
-        0.88,
-        1.10
-      );
-      const currentManualMaxSpeed =
-        (state.boostActive > 0 ? boostMaxSpeed : manualMaxSpeed) * dynamicManualTopFactor;
+      const dynamicManualTopFactor = THREE.MathUtils.clamp(1.0 + slopeSpeedDelta * 0.45, 0.86, 1.10);
+      const currentManualMaxSpeed = (state.boostActive > 0 ? boostMaxSpeed : manualMaxSpeed) * dynamicManualTopFactor;
       if (throttle === 0) {
-        // Auto-Hold Parking Brake when neither W/Up nor S/Down is held:
-        // Decelerate smoothly at 1.6 m/s² to 0.0 m/s
-        const brakeDecel = 1.6 * clampedDt;
-        if (Math.abs(state.speed) <= brakeDecel) {
-          state.speed = 0.0;
-        } else {
-          state.speed -= Math.sign(state.speed) * brakeDecel;
-        }
-        if (Math.abs(state.speed) < 0.008) {
-          state.speed = 0.0;
-        }
+        const decel = (1.45 * surf.rollingDrag) * clampedDt;
+        if (Math.abs(state.speed) <= decel) state.speed = 0.0;
+        else state.speed -= Math.sign(state.speed) * decel;
       } else {
         const gravitySlopeAccel = -frame.slope * 0.22;
         let engineAccel = 0.0;
         if (throttle > 0) {
-          // If currently moving backward, brake briskly first, then accelerate at manualAccel (0.204 m/s²)
           engineAccel =
             state.speed < -0.01
               ? 1.25 * throttle
-              : (state.boostActive > 0 ? 0.36 : manualAccel) * throttle;
+              : (state.boostActive > 0 ? 0.38 * vehBoostPower : manualAccel) * throttle;
         } else {
-          // Pressing S / Down: brake briskly if moving forward, or reverse gently
           engineAccel = state.speed > 0.01 ? 1.35 * throttle : 0.19 * throttle;
         }
         state.speed += (engineAccel + gravitySlopeAccel) * clampedDt;
         if (state.speed > currentManualMaxSpeed) {
-          state.speed = THREE.MathUtils.lerp(
-            state.speed,
-            currentManualMaxSpeed,
-            1.0 - Math.exp(-8.5 * clampedDt)
-          );
+          state.speed = THREE.MathUtils.lerp(state.speed, currentManualMaxSpeed, 1.0 - Math.exp(-8.5 * clampedDt));
         } else {
           state.speed = Math.max(-0.12 * state.topSpeedMultiplier, state.speed);
         }
       }
     }
 
-    if (state.countdownLocked) {
-      state.speed = 0.0;
-    }
+    if (state.countdownLocked) state.speed = 0.0;
     state.accel = (state.speed - prevSpeed) / Math.max(0.001, clampedDt);
 
     const apexFactor = isAiCruise
       ? 1.0
-      : THREE.MathUtils.clamp(
-          1.0 - frame.signedCurvature * state.lateralOffset * 16.0,
-          0.88,
-          1.14
-        );
+      : THREE.MathUtils.clamp(1.0 - frame.signedCurvature * state.lateralOffset * 16.0, 0.88, 1.14);
 
-    // 1. Damped Curvature-Matched Heading Model (Zero Ping-Pong, Active Steering Required in Corners)
+    // Steering & heading
     if (!isAiCruise) {
       const prevYaw = state.headingYaw;
       state.steerSmooth = THREE.MathUtils.lerp(
         state.steerSmooth,
-        turnRight,
+        THREE.MathUtils.clamp(turnRight, -1.35, 1.35),
         1.0 - Math.exp(-(turnRight !== 0 ? 16.0 : 20.0) * clampedDt)
       );
-
-      // Speed factor so the kart doesn't spin in place at 35° while accelerating from low speed
-      const speedRatio = THREE.MathUtils.clamp(Math.abs(state.speed) / manualMaxSpeed, 0.0, 1.15);
+      const speedRatio = THREE.MathUtils.clamp(Math.abs(state.speed) / Math.max(0.05, manualMaxSpeed), 0.0, 1.15);
       const steerSpeedFactor = THREE.MathUtils.clamp(Math.abs(state.speed) / 0.11, 0.25, 1.0);
-
-      // Natural outward drift angle caused by track curvature when NOT steering (W only):
-      // Right turn (signedCurvature > 0) -> positive headingYaw (drifts left into outside L-RAIL).
-      // Left turn (signedCurvature < 0)  -> negative headingYaw (drifts right into outside R-RAIL).
-      // Smoothly saturates via tanh so extreme spiral hairpins (|curv| ~ 5.4) never overpower player steering.
-      const roadDriftYaw = Math.tanh(frame.signedCurvature * 0.55) * 0.29 * Math.max(0.25, speedRatio);
-
-      // Check if player is steering WITH the corner (D in right turn, A in left turn)
-      const isSteeringWithCorner = turnRight !== 0 && turnRight * frame.signedCurvature > 0.20;
-      const isWrongWaySteer = turnRight !== 0 && turnRight * frame.signedCurvature < -0.20;
-
-      // Inside-apex racing-line stabilizer: when steering WITH the corner (e.g. holding D in a right turn),
-      // guide the kart smoothly onto the 6.0mm inside apex line (just inside the 7.8mm FIA curb)
-      // so holding D through a sweeping right turn hugs the clean apex instead of crashing into the inside rail!
-      const insideProgress = turnRight * state.lateralOffset;
-      const apexTargetOffset = 0.0058; // 5.8mm ideal inside racing line (curb starts at 7.8mm)
+      const slipScale = surf.driftSlip * vehDriftSlip;
+      const roadDriftYaw =
+        Math.tanh(frame.signedCurvature * 0.55) * 0.29 * Math.max(0.25, speedRatio) * Math.min(1.35, 0.72 + 0.28 * slipScale);
+      const isSteeringWithCorner = turnRight !== 0 && turnRight * frame.signedCurvature > 0.2;
+      const isWrongWaySteer = turnRight !== 0 && turnRight * frame.signedCurvature < -0.2;
+      const insideProgress = Math.sign(turnRight) * state.lateralOffset;
+      const apexTargetOffset = baseCurbInner * 0.74;
 
       let targetYaw = 0.0;
-      if (turnRight === 0) {
-        // Holding W only (no steering): kart fails to turn with the corner and drifts outward into the outside rail!
+      if (Math.abs(turnRight) < 0.01) {
         targetYaw = roadDriftYaw;
       } else if (isSteeringWithCorner) {
-        // Steering into the corner cancels outward road drift and carves onto the 5.8mm inside apex line
         const distToApex = apexTargetOffset - insideProgress;
         const apexSteerFactor = THREE.MathUtils.clamp(distToApex / 0.0045, -0.45, 1.0);
         const inwardCarveYaw = -state.steerSmooth * 0.21 * steerSpeedFactor * apexSteerFactor;
-        targetYaw = roadDriftYaw * (1.0 - Math.abs(state.steerSmooth)) + inwardCarveYaw;
+        targetYaw = roadDriftYaw * (1.0 - Math.min(1.0, Math.abs(state.steerSmooth))) + inwardCarveYaw;
       } else if (isWrongWaySteer) {
-        // Steering toward the outside wall in a corner adds to outward drift
-        targetYaw = roadDriftYaw - state.steerSmooth * 0.20 * steerSpeedFactor;
+        targetYaw = roadDriftYaw - state.steerSmooth * 0.2 * steerSpeedFactor;
       } else {
-        // Straightaway or gentle transition steering (~10.5° max lane-change angle)
         targetYaw = roadDriftYaw - state.steerSmooth * 0.185 * steerSpeedFactor;
       }
+      targetYaw = THREE.MathUtils.clamp(targetYaw, -0.36, 0.36);
 
-      targetYaw = THREE.MathUtils.clamp(targetYaw, -0.34, 0.34);
-
-      // Fast yaw response when steering or releasing keys so the kart never slingshots across the track
       const yawResponseRate = turnRight !== 0 ? 11.5 : 10.5;
-      const nextYaw = THREE.MathUtils.lerp(
-        prevYaw,
-        targetYaw,
-        1.0 - Math.exp(-yawResponseRate * clampedDt)
-      );
-
-      // Decompose per-step road vs steer yaw contribution for live telemetry logging
-      const roadOnlyYaw = THREE.MathUtils.lerp(
-        prevYaw,
-        roadDriftYaw,
-        1.0 - Math.exp(-yawResponseRate * clampedDt)
-      );
-      const roadStepRad = roadOnlyYaw - prevYaw;
-      const steerStepRad = nextYaw - roadOnlyYaw;
-
-      state.headingYaw = THREE.MathUtils.clamp(nextYaw, -0.42, 0.42);
-      state.lastRoadTurnDeg = (roadStepRad * 180) / Math.PI;
-      state.lastSteerTurnDeg = (steerStepRad * 180) / Math.PI;
+      const nextYaw = THREE.MathUtils.lerp(prevYaw, targetYaw, 1.0 - Math.exp(-yawResponseRate * clampedDt));
+      const roadOnlyYaw = THREE.MathUtils.lerp(prevYaw, roadDriftYaw, 1.0 - Math.exp(-yawResponseRate * clampedDt));
+      state.headingYaw = THREE.MathUtils.clamp(nextYaw, -0.44, 0.44);
+      state.lastRoadTurnDeg = ((roadOnlyYaw - prevYaw) * 180) / Math.PI;
+      state.lastSteerTurnDeg = ((nextYaw - roadOnlyYaw) * 180) / Math.PI;
     } else {
       state.lastRoadTurnDeg = 0.0;
       state.lastSteerTurnDeg = 0.0;
     }
 
     state.turnRight = turnRight;
-    state.steerAngle = -(isAiCruise ? turnRight : state.steerSmooth) * 0.45; // +0.45 rad for Left (A), -0.45 rad for Right (D)
-    state.steerInput = THREE.MathUtils.lerp(
-      state.steerInput,
-      turnRight,
-      1.0 - Math.exp(-12.0 * clampedDt)
-    );
+    state.steerAngle = -THREE.MathUtils.clamp(isAiCruise ? turnRight : state.steerSmooth, -1.2, 1.2) * 0.45;
+    state.steerInput = THREE.MathUtils.lerp(state.steerInput, THREE.MathUtils.clamp(turnRight, -1.2, 1.2), 1.0 - Math.exp(-12.0 * clampedDt));
 
+    // Drift detection & Boost charge
     if (!isAiCruise) {
-      // Automatic Cornering Slip & Sparks when steering hard into a curve at speed
-      if (
-        Math.abs(state.steerInput) > 0.35 &&
-        Math.abs(frame.signedCurvature) > 0.30 &&
-        state.speed > 0.11
-      ) {
+      const driftCurvMin = surf.id === 'tile' || surf.id === 'glass' ? 0.2 : 0.3;
+      if (Math.abs(state.steerInput) > 0.35 && Math.abs(frame.signedCurvature) > driftCurvMin && state.speed > 0.10 && !state.airborne) {
         state.isDrifting = true;
         state.driftDir = Math.sign(turnRight) || Math.sign(state.steerInput) || 1;
         state.driftAngle = THREE.MathUtils.lerp(
           state.driftAngle,
-          -state.driftDir * 0.18,
+          -state.driftDir * 0.18 * Math.min(1.4, surf.driftSlip * vehDriftSlip),
           1.0 - Math.exp(-10.0 * clampedDt)
         );
-        state.boostCharge = Math.min(1.0, state.boostCharge + clampedDt * 0.32);
+        state.boostCharge = Math.min(1.0, state.boostCharge + clampedDt * 0.34 * vehBoostCharge);
       } else {
         state.isDrifting = false;
         state.driftDir = 0;
-        state.driftAngle = THREE.MathUtils.lerp(
-          state.driftAngle,
-          0.0,
-          1.0 - Math.exp(-11.0 * clampedDt)
-        );
+        state.driftAngle = THREE.MathUtils.lerp(state.driftAngle, 0.0, 1.0 - Math.exp(-11.0 * clampedDt));
       }
 
-      // Clean Apex Exit Surge: reward carving a curve cleanly without hitting the guardrail
-      if (
-        state.railImpactActive ||
-        state.speed <= 0.08 ||
-        Math.abs(state.lateralOffset) >= 0.0089
-      ) {
+      if (state.railImpactActive || state.speed <= 0.08 || Math.abs(state.lateralOffset) >= baseRailLimit) {
         state.cornerCleanTimer = 0.0;
-      } else if (
-        Math.abs(frame.signedCurvature) > 0.35 &&
-        state.speed > 0.11 &&
-        Math.abs(state.lateralOffset) < 0.0085 &&
-        !state.railImpactActive
-      ) {
+      } else if (Math.abs(frame.signedCurvature) > 0.35 && state.speed > 0.11) {
         state.cornerCleanTimer += clampedDt;
       } else if (Math.abs(frame.signedCurvature) < 0.26) {
         if (state.cornerCleanTimer >= 0.42 && throttle > 0) {
           state.boostActive = Math.max(state.boostActive, 0.65);
           state.cornerCleanTimer = 0.0;
+          if (onBoostCallback) onBoostCallback('apex_exit');
         } else {
           state.cornerCleanTimer = Math.max(0.0, state.cornerCleanTimer - clampedDt * 2.0);
         }
       }
     }
 
-    // 2. Pure Nose-Driven Lateral Velocity (zero sideways magnet pull)
-    let lateralDot = 0.0;
-    if (isAiCruise) {
-      lateralDot =
-        state.speed * (-Math.sin(state.headingYaw)) +
-        turnRight * 0.024 * (0.35 + 0.65 * Math.min(1.0, Math.abs(state.speed) / 0.10));
-    } else {
-      lateralDot = state.speed * (-Math.sin(state.headingYaw)) * 0.82;
+    // Shortcut branch detection & guidance
+    const shortcuts = levelDef?.shortcuts || [];
+    if (!state.activeShortcut && !state.autopilot && !state.raceFinished) {
+      for (const sc of shortcuts) {
+        if (Math.abs(frame.lapProgress - sc.entryLapP) < 0.028) {
+          const steeringIntoEntry = turnRight * sc.entrySide > 0.15 || state.lateralOffset * sc.entrySide > baseCurbInner * 0.45;
+          if (steeringIntoEntry && state.speed > 0.07) {
+            state.activeShortcut = sc;
+            state.shortcutsUsedCount += 1;
+            if (!state.shortcutsUsedIds.includes(sc.id)) {
+              state.shortcutsUsedIds.push(sc.id);
+            }
+            awardStunt(`SHORTCUT: ${sc.name.toUpperCase()}`, 250);
+            if (onShortcutCallback) onShortcutCallback(sc);
+            break;
+          }
+        }
+      }
+    } else if (state.activeShortcut) {
+      const sc = state.activeShortcut;
+      if (frame.lapProgress >= sc.exitLapP || frame.lapProgress < sc.entryLapP - 0.04) {
+        state.activeShortcut = null;
+      }
     }
 
-    // Higher-grip fabrics tame sideways motion; hard/slippery surfaces let the buggy
-    // carry more lateral speed and make drift correction less forgiving.
-    const lateralGripResponse = THREE.MathUtils.clamp(
-      0.70 + 0.30 * state.surfaceGripMultiplier,
-      0.50,
-      1.08
-    );
+    const { branchCenter, curbLimit, railLimit } = getShortcutCenterAndLimits(frame.lapProgress);
+
+    // Lateral velocity & guidance along shortcut branch
+    let lateralDot = isAiCruise
+      ? state.speed * -Math.sin(state.headingYaw) + turnRight * 0.024
+      : state.speed * -Math.sin(state.headingYaw) * 0.82;
+    const lateralGripResponse = THREE.MathUtils.clamp(0.68 + 0.32 * state.surfaceGripMultiplier, 0.48, 1.12);
     lateralDot *= lateralGripResponse;
+
+    if (state.activeShortcut) {
+      const targetCenter = branchCenter;
+      lateralDot += (targetCenter - state.lateralOffset) * 5.2;
+    }
+
     if (state.airborne) {
-      lateralDot += state.steerInput * 0.018;
-      lateralDot *= 0.18;
+      lateralDot += state.steerInput * 0.018 * vehAirControl;
+      lateralDot *= 0.22;
     }
     state.lateralVel = lateralDot;
     state.lateralOffset += lateralDot * clampedDt;
 
-    // 3. Two-Stage Curb Warning & Outside-Guardrail Impact / Pinning Stop
+    // Curbs & Guardrail collision relative to current branch center
     state.curbRumble = 0.0;
-    const absLat = Math.abs(state.lateralOffset);
-    const signLatCurrent = Math.sign(state.lateralOffset) || 1;
-    // Determine if this rail is the INSIDE apex of a corner (e.g. R-RAIL in a right turn, or L-RAIL in a left turn)
-    const isInsideApexRail =
-      Math.abs(frame.signedCurvature) > 0.35 &&
-      signLatCurrent * frame.signedCurvature > 0;
+    const relLat = state.lateralOffset - branchCenter;
+    const absLat = Math.abs(relLat);
+    const signLatCurrent = Math.sign(relLat) || 1;
+    const isInsideApexRail = Math.abs(frame.signedCurvature) > 0.35 && signLatCurrent * frame.signedCurvature > 0;
     state.angledIntoRail =
-      absLat >= 0.0078 &&
+      absLat >= curbLimit &&
       !isInsideApexRail &&
-      ((signLatCurrent > 0 && state.headingYaw < -0.05) ||
-        (signLatCurrent < 0 && state.headingYaw > 0.05));
+      ((signLatCurrent > 0 && state.headingYaw < -0.05) || (signLatCurrent < 0 && state.headingYaw > 0.05));
     state.steeringAway =
-      absLat >= 0.0078 &&
+      absLat >= curbLimit &&
       ((signLatCurrent > 0 && turnRight < 0) || (signLatCurrent < 0 && turnRight > 0));
 
     if (state.airborne) {
-      state.headingYaw = THREE.MathUtils.clamp(state.headingYaw - state.steerInput * 0.55 * clampedDt, -0.70, 0.70);
-      state.lateralOffset = THREE.MathUtils.clamp(state.lateralOffset, -0.012, 0.012);
+      state.headingYaw = THREE.MathUtils.clamp(state.headingYaw - state.steerInput * 0.55 * clampedDt, -0.7, 0.7);
+      state.lateralOffset = branchCenter + THREE.MathUtils.clamp(relLat, -railLimit * 1.35, railLimit * 1.35);
     }
 
-    if (absLat < 0.0086 || state.airborne) {
+    if (absLat < railLimit - 0.0004 || state.airborne) {
       state.railImpactActive = false;
     }
 
-    if (absLat >= 0.0078 && absLat < 0.0090) {
-      // Stage 1 — Red/White Curbs (0.0078 <= |lateralOffset| < 0.0090)
-      state.curbRumble = THREE.MathUtils.clamp((absLat - 0.0078) / 0.0012, 0.0, 1.0);
+    if (absLat >= curbLimit && absLat < railLimit) {
+      state.curbRumble = THREE.MathUtils.clamp((absLat - curbLimit) / Math.max(0.0005, railLimit - curbLimit), 0.0, 1.0);
       if (!isAiCruise && !isInsideApexRail) {
         state.speed *= 1.0 - 0.12 * state.curbRumble * clampedDt;
       }
-    } else if (absLat >= 0.0090) {
-      // Stage 2 — Guardrail Contact (|lateralOffset| >= 0.0090)
-      const signLat = Math.sign(state.lateralOffset) || 1;
-      state.lateralOffset = signLat * 0.0090;
+    } else if (absLat >= railLimit) {
+      const signLat = Math.sign(relLat) || 1;
+      state.lateralOffset = branchCenter + signLat * railLimit;
       state.lateralVel = 0.0;
 
       if (!isAiCruise) {
-        const insideApexContact =
-          Math.abs(frame.signedCurvature) > 0.35 && signLat * frame.signedCurvature > 0;
-        const steeringAway =
-          (signLat > 0 && turnRight < 0) || (signLat < 0 && turnRight > 0);
-        const steeringIntoWall =
-          (signLat > 0 && turnRight > 0) || (signLat < 0 && turnRight < 0);
+        const insideApexContact = Math.abs(frame.signedCurvature) > 0.35 && signLat * frame.signedCurvature > 0;
+        const steeringAway = (signLat > 0 && turnRight < 0) || (signLat < 0 && turnRight > 0);
+        const steeringIntoWall = (signLat > 0 && turnRight > 0) || (signLat < 0 && turnRight < 0);
 
         if (insideApexContact && !steeringIntoWall) {
-          // Gliding along the INSIDE apex of a corner: align nose parallel to the apex curb without stopping!
-          state.lateralOffset = signLat * 0.0085;
-          state.headingYaw = signLat > 0
-            ? Math.max(0.0, state.headingYaw)
-            : Math.min(0.0, state.headingYaw);
+          state.lateralOffset = branchCenter + signLat * (railLimit - 0.0005);
+          state.headingYaw = signLat > 0 ? Math.max(0.0, state.headingYaw) : Math.min(0.0, state.headingYaw);
           state.curbRumble = 0.5;
           state.angledIntoRail = false;
           state.steeringAway = steeringAway;
         } else {
-          // Hitting the OUTSIDE guardrail or brushing a wall:
-          // Distinguish between a Shallow Wall-Graze (< 9.5° / 0.165 rad) and a Hard Nose-In Crash (>= 9.5°):
           const wallIncidenceRad = -signLat * state.headingYaw;
           const hardCrashIntoWall =
-            wallIncidenceRad >= 0.165 ||
-            (steeringIntoWall && Math.abs(frame.signedCurvature) < 0.35);
+            wallIncidenceRad >= 0.165 || (steeringIntoWall && Math.abs(frame.signedCurvature) < 0.35);
 
           if (!hardCrashIntoWall && !steeringAway) {
-            // Shallow Wall-Graze (< 9.5°): spark-throwing rail brush that bounces the nose ~3.7° back onto the lane!
-            state.lateralOffset = signLat * 0.0084;
+            state.lateralOffset = branchCenter + signLat * (railLimit - 0.0006);
             state.headingYaw = signLat * 0.065;
             state.curbRumble = 0.85;
             state.isDrifting = true;
@@ -1084,38 +1090,32 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
               if (onRailImpactCallback) onRailImpactCallback(0.28);
             }
           } else {
-            // Hard Nose-In Crash (>= 9.5° from failing to steer for a corner): heavy guardrail stop penalty
             state.boostActive = 0.0;
             state.cornerCleanTimer = 0.0;
-            const angledIntoRail = hardCrashIntoWall;
-            state.angledIntoRail = angledIntoRail;
+            state.angledIntoRail = hardCrashIntoWall;
             state.steeringAway = steeringAway;
 
-            if (!state.railImpactActive && angledIntoRail && !steeringAway) {
+            if (!state.railImpactActive && hardCrashIntoWall && !steeringAway) {
               state.railImpactActive = true;
               state.railHitCooldown = 0.25;
               const impactSeverity = THREE.MathUtils.clamp(
-                0.5 +
-                  Math.abs(state.headingYaw) * 1.2 +
-                  (Math.abs(state.speed) / manualMaxSpeed) * 0.4,
+                0.5 + Math.abs(state.headingYaw) * 1.2 + (Math.abs(state.speed) / Math.max(0.05, manualMaxSpeed)) * 0.4,
                 0.4,
                 1.0
               );
-              state.speed *= 0.42;
-              state.hopVel = Math.max(state.hopVel, 0.010);
+              state.speed *= 0.46;
+              state.hopVel = Math.max(state.hopVel, 0.01);
               if (onRailImpactCallback) onRailImpactCallback(impactSeverity);
             }
 
-            if (angledIntoRail && !steeringAway) {
-              // Keep realistic 12.5° nose-in scrape angle (never snap to 26°-43°) and brake to a stop against the barrier
+            if (hardCrashIntoWall && !steeringAway) {
               state.headingYaw = -signLat * THREE.MathUtils.clamp(Math.abs(state.headingYaw), 0.14, 0.22);
               state.speed = Math.max(0.0, state.speed - 0.55 * clampedDt);
               state.curbRumble = 1.0;
             } else if (steeringAway) {
-              // Player pressed the inward steering key (D off L-RAIL, or A off R-RAIL): peel smoothly off the barrier!
               state.railImpactActive = false;
-              state.headingYaw = signLat * 0.13; // Gentle 7.5° peel-away angle toward track center
-              state.lateralOffset = signLat * 0.0083;
+              state.headingYaw = signLat * 0.13;
+              state.lateralOffset = branchCenter + signLat * (railLimit - 0.0007);
               state.speed = Math.max(state.speed, 0.085 * state.topSpeedMultiplier);
             }
           }
@@ -1123,18 +1123,20 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
       }
     }
 
-    // Advance arc-length s along periodic loop projected by cos(headingYaw) and inside-apex racing line factor
+    // Advance arc-length along periodic spline
     const prevS = state.s;
-    const forwardProjection = isAiCruise ? 1.0 : Math.max(0.0, Math.cos(state.headingYaw));
+    const forwardProjection = isAiCruise ? 1.0 : Math.cos(state.headingYaw);
     const ds = (state.speed * forwardProjection * clampedDt) / apexFactor;
-    state.s = ((state.s + ds) % totalLength + totalLength) % totalLength;
+    state.s = (((state.s + ds) % totalLength) + totalLength) % totalLength;
 
-    // Continuous 3-Lap Total Race Clock & Lap Completion (Manual Mode only; NEVER advances in Autopilot P)
+    // Checkpoint tracking, Wrong-way, Stuck, and Validated 3-Lap Progression
     if (state.autopilot) {
       state.raceClockActive = false;
       state.currentLapTime = 0.0;
       state.totalRaceTime = 0.0;
       state.lapCount = 1;
+      state.isWrongWay = false;
+      state.isStuck = false;
     } else if (!state.victoryCruise && !state.raceFinished) {
       if (state.currentLapTime > 0 && state.totalRaceTime < state.currentLapTime) {
         state.totalRaceTime = state.currentLapTime;
@@ -1146,28 +1148,40 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
         state.currentLapTime += clampedDt;
         state.totalRaceTime += clampedDt;
       }
-      if (state.speed > 0 && state.currentLapTime > 2.5) {
-        const distBefore =
-          ((startFinishArc - prevS) % totalLength + totalLength) % totalLength;
-        if (distBefore > 0 && distBefore <= ds * 1.5) {
+
+      const cpStatus = checkpointTracker.update(clampedDt, state.s, {
+        speed: state.speed,
+        throttle,
+        headingDotTangent: Math.cos(state.headingYaw),
+        airborne: state.airborne,
+        countdownLocked: state.countdownLocked,
+      });
+      state.isWrongWay = cpStatus.isWrongWay;
+      state.isStuck = cpStatus.isStuck;
+      state.nextCheckpointIndex = cpStatus.nextCheckpointIndex;
+      state.totalCheckpoints = cpStatus.totalCheckpoints;
+
+      if (cpStatus.passedCheckpoint && onCheckpointCallback) {
+        onCheckpointCallback(cpStatus.passedCheckpoint, state);
+      }
+
+      if (state.speed > 0 && state.currentLapTime > 2.5 && cpStatus.canFinishLap) {
+        const distBefore = (((startFinishArc - prevS) % totalLength) + totalLength) % totalLength;
+        if (distBefore > 0 && distBefore <= Math.max(ds * 1.7, 0.02)) {
           state.lastLapTime = state.currentLapTime;
           if (state.bestLapTime === null || state.lastLapTime < state.bestLapTime) {
             state.bestLapTime = state.lastLapTime;
           }
           state.lapTimes.push(state.lastLapTime);
           state.currentLapTime = 0.0;
+          checkpointTracker.onLapCompleted();
+          state.nextCheckpointIndex = 0;
 
-          if (state.lapCount < 3) {
+          if (state.lapCount < maxLaps) {
             const completedLap = state.lapCount;
             state.lapCount += 1;
             if (onLapCompleteCallback) {
-              onLapCompleteCallback(
-                state.lastLapTime,
-                state.bestLapTime,
-                completedLap,
-                state.totalRaceTime,
-                false
-              );
+              onLapCompleteCallback(state.lastLapTime, state.bestLapTime, completedLap, state.totalRaceTime, false);
             }
           } else {
             state.finishTotalTime = state.totalRaceTime;
@@ -1176,93 +1190,177 @@ export async function createKartPhysicsController(splineData, manifest, roadGeo)
             state.victoryCruise = false;
             state.boostActive = 0.0;
             if (onLapCompleteCallback) {
-              onLapCompleteCallback(
-                state.lastLapTime,
-                state.bestLapTime,
-                3,
-                state.finishTotalTime,
-                true
-              );
+              onLapCompleteCallback(state.lastLapTime, state.bestLapTime, maxLaps, state.finishTotalTime, true);
             }
             if (onRaceFinishCallback) {
-              onRaceFinishCallback(
-                state.finishTotalTime,
-                state.lapTimes.slice(),
-                state.bestLapTime
-              );
+              onRaceFinishCallback(state.finishTotalTime, state.lapTimes.slice(), state.bestLapTime);
             }
           }
         }
       }
     }
 
-    // Beach Buggy stunt physics: launch from marked ramps or with Space/mobile Jump.
+    // Beach Buggy Airborne Stunt Physics: Jump launch, flips, barrel rolls, landing quality
     const jumpLaunch = THREE.MathUtils.clamp(frame.jumpLaunch || 0, 0.0, 1.0);
-    const launchEligible = !state.airborne && state.jumpCooldown <= 0.0 && Math.abs(state.speed) > 0.075 && (jumpLaunch > 0.08 || state.manualJumpRequested);
+    const launchEligible =
+      !state.airborne &&
+      state.jumpCooldown <= 0.0 &&
+      Math.abs(state.speed) > 0.065 &&
+      (jumpLaunch > 0.08 || state.manualJumpRequested);
+
     if (launchEligible) {
-      const baseLaunch = 0.020 + 0.016 * THREE.MathUtils.clamp(Math.abs(state.speed) / 0.20, 0, 1);
-      state.hopVel = Math.max(state.hopVel, baseLaunch * (0.70 + 0.90 * jumpLaunch));
+      const baseLaunch = (0.022 + 0.019 * THREE.MathUtils.clamp(Math.abs(state.speed) / 0.2, 0, 1)) * vehJumpMult;
+      const launchStrength = jumpLaunch > 0.08 ? 0.78 + 0.95 * jumpLaunch : 0.72;
+      state.hopVel = Math.max(state.hopVel, baseLaunch * launchStrength);
       state.airborne = true;
       state.jumpCount += 1;
       state.airTime = 0.0;
-      state.stuntScore += Math.round(100 + 250 * jumpLaunch);
+      state.airPitch = 0.0;
+      state.airRoll = 0.0;
+      state.airYaw = 0.0;
+      state.flipsCompleted = 0;
+      state.rollsCompleted = 0;
+      state.spinsCompleted = 0;
       state.manualJumpRequested = false;
       state.jumpCooldown = 0.16;
+      if (jumpLaunch > 0.08) {
+        awardStunt('BIG AIR', Math.round(120 + 220 * jumpLaunch));
+      }
+      if (onJumpCallback) onJumpCallback(jumpLaunch);
     } else {
       state.manualJumpRequested = false;
     }
+
     state.jumpCooldown = Math.max(0.0, state.jumpCooldown - clampedDt);
+
     if (state.airborne || state.hopHeight > 0 || state.hopVel !== 0) {
       state.airborne = true;
       state.airTime += clampedDt;
       state.hopHeight += state.hopVel * clampedDt;
-      state.hopVel -= 0.115 * clampedDt;
+      state.hopVel -= 0.112 * clampedDt;
+
+      // In-air player stunt inputs: W/S pitch flip, A/D barrel roll (or spin if braking)
+      if (!isAiCruise && !state.raceFinished && state.hopHeight > 0.0012) {
+        const rotRate = 7.4 * vehAirControl;
+        if (keys.forward && !keys.backward) {
+          state.airPitch -= rotRate * clampedDt;
+        } else if (keys.backward && !keys.forward) {
+          state.airPitch += rotRate * clampedDt;
+        } else {
+          // Gently upright pitch if no flip input held
+          const modPitch = Math.atan2(Math.sin(state.airPitch), Math.cos(state.airPitch));
+          state.airPitch -= modPitch * 2.2 * clampedDt;
+        }
+
+        if (keys.left && !keys.right) {
+          state.airRoll += rotRate * 1.05 * clampedDt;
+        } else if (keys.right && !keys.left) {
+          state.airRoll -= rotRate * 1.05 * clampedDt;
+        } else {
+          const modRoll = Math.atan2(Math.sin(state.airRoll), Math.cos(state.airRoll));
+          state.airRoll -= modRoll * 2.6 * clampedDt;
+        }
+
+        // Track full 360° flips and barrel rolls
+        const nextFlips = Math.floor(Math.abs(state.airPitch) / (Math.PI * 1.8));
+        if (nextFlips > state.flipsCompleted) {
+          state.flipsCompleted = nextFlips;
+          awardStunt(state.airPitch < 0 ? 'FRONT FLIP' : 'BACK FLIP', 350);
+        }
+        const nextRolls = Math.floor(Math.abs(state.airRoll) / (Math.PI * 1.8));
+        if (nextRolls > state.rollsCompleted) {
+          state.rollsCompleted = nextRolls;
+          awardStunt('BARREL ROLL', 350);
+        }
+      }
+
       if (state.hopHeight <= 0.0 && state.hopVel <= 0.0) {
         const landingImpulse = Math.abs(state.hopVel);
+        const residPitch = Math.abs(Math.atan2(Math.sin(state.airPitch), Math.cos(state.airPitch)));
+        const residRoll = Math.abs(Math.atan2(Math.sin(state.airRoll), Math.cos(state.airRoll)));
+        const offLevel = Math.max(residPitch, residRoll);
+        const crashLanding = offLevel > 1.05 && state.airTime > 0.35;
+
         state.hopHeight = 0.0;
         state.hopVel = 0.0;
         state.airborne = false;
         state.lastLandingImpulse = landingImpulse;
-        state.speed *= THREE.MathUtils.clamp(1.0 - landingImpulse * 4.5, 0.72, 0.98);
-        state.stuntScore += Math.round(150 + Math.min(600, state.airTime * 500));
+        state.airPitch = 0.0;
+        state.airRoll = 0.0;
+        state.airYaw = 0.0;
         state.jumpCooldown = 0.18;
+
+        if (crashLanding) {
+          state.speed *= 0.52;
+          state.stuntCombo = 1;
+          state.stuntComboTimer = 0;
+          state.lastStuntEvent = { label: 'CRASH LANDING', points: 0, combo: 1, timestamp: Date.now() };
+          if (onLandCallback) onLandCallback(false, landingImpulse);
+        } else {
+          state.speed *= THREE.MathUtils.clamp(1.0 - landingImpulse * 2.8, 0.84, 0.99);
+          if (state.airTime > 0.42 || state.flipsCompleted > 0 || state.rollsCompleted > 0) {
+            awardStunt('CLEAN LANDING', Math.round(120 + Math.min(480, state.airTime * 380)));
+            state.boostActive = Math.max(state.boostActive, 0.35);
+          }
+          if (onLandCallback) onLandCallback(true, landingImpulse);
+        }
       }
     } else {
       state.airborne = false;
       state.airTime = 0.0;
       state.lastLandingImpulse = 0.0;
+      state.airPitch = 0.0;
+      state.airRoll = 0.0;
+      state.airYaw = 0.0;
     }
 
-    // Re-evaluate exact 3D pose & right-handed orientation quaternion on the banked spline
     syncPoseFromSpline();
-
     return state;
+  }
+
+  function dispose() {
+    if (typeof window !== 'undefined' && window.removeEventListener) {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    }
   }
 
   return {
     world,
     state,
     keys,
+    totalLength,
+    startFinishArc,
+    checkpointTracker,
     stepPhysics,
     sampleTrackAtArcLength,
     teleportToSector,
+    recoverToCheckpoint,
     resetToStart,
     setAutopilot,
+    setPaused: (val) => { state.paused = Boolean(val); },
+    setVehicleProfile: (profile) => { vehicleProfile = profile || vehicleProfile; },
+    setSteeringSensitivity: (val) => { steeringSensitivity = THREE.MathUtils.clamp(Number(val) || 1.0, 0.5, 1.8); },
     setTouchKey,
     clearTouchKeys,
+    triggerManualBoost,
+    awardStunt,
+    applyHazardHit,
+    applyKartBumper,
     notifyLightsOut,
     requestJump: () => { state.manualJumpRequested = true; },
-    onLapComplete: (cb) => {
-      onLapCompleteCallback = cb;
-    },
-    onModeChange: (cb) => {
-      onModeChangeCallback = cb;
-    },
-    onRaceFinish: (cb) => {
-      onRaceFinishCallback = cb;
-    },
-    onRailImpact: (cb) => {
-      onRailImpactCallback = cb;
-    },
+    dispose,
+    onLapComplete: (cb) => { onLapCompleteCallback = cb; },
+    onModeChange: (cb) => { onModeChangeCallback = cb; },
+    onRaceFinish: (cb) => { onRaceFinishCallback = cb; },
+    onRailImpact: (cb) => { onRailImpactCallback = cb; },
+    onBoost: (cb) => { onBoostCallback = cb; },
+    onJump: (cb) => { onJumpCallback = cb; },
+    onLand: (cb) => { onLandCallback = cb; },
+    onStunt: (cb) => { onStuntCallback = cb; },
+    onCheckpoint: (cb) => { onCheckpointCallback = cb; },
+    onShortcut: (cb) => { onShortcutCallback = cb; },
+    onHazard: (cb) => { onHazardCallback = cb; },
   };
 }
